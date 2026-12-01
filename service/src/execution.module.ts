@@ -15,6 +15,8 @@ import { seedDemoContracts } from "./executions/demo";
 import { ContractImportsService } from "./executions/contract-imports.service";
 import { ExecutionsController } from "./executions/executions.controller";
 import { ExecutionsService } from "./executions/executions.service";
+import { MilestoneActionsController } from "./executions/milestone-actions.controller";
+import { MilestoneActionsService } from "./executions/milestone-actions.service";
 
 @Module({
   controllers: [
@@ -36,8 +38,15 @@ import { ExecutionsService } from "./executions/executions.service";
 })
 export class ExecutionModule {}
 
+@Module({
+  imports: [ExecutionModule],
+  controllers: [MilestoneActionsController],
+  providers: [MilestoneActionsService],
+})
+class ExecutionApplicationModule {}
+
 export const executionOptions: ServiceOptions = {
-  module: ExecutionModule,
+  module: ExecutionApplicationModule,
   name: "execution",
   port: 3005,
   async beforeListen(app) {

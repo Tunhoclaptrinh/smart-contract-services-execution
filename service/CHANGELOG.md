@@ -5,6 +5,9 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Ghi chứng từ, hóa đơn và phê duyệt theo vai trò vào PostgreSQL, kèm cập nhật điều kiện mốc,
+  audit và outbox trong một giao dịch. Mốc đủ phê duyệt chuyển sang chờ decision chấm.
+
 - Thêm bản nháp hợp đồng REST và `GET /api/v1/executions` với xác thực, phạm vi hợp đồng, tìm kiếm
   và phân trang.
 - Thêm hai hợp đồng mẫu khi bật `EXECUTION_DEMO_DATA` và kiểm thử HTTP cho danh sách execution.

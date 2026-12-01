@@ -1,0 +1,42 @@
+import { VND_PATTERN } from "@sc/nest-common";
+import { Type } from "class-transformer";
+import {
+  IsISO8601,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  ValidateNested,
+} from "class-validator";
+
+export class Invoice {
+  @IsString() @Matches(/\S/) symbol!: string;
+  @IsString() @Matches(/\S/) number!: string;
+  @IsISO8601({ strict: true })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  issueDate!: string;
+  @IsString() @Matches(/\S/) sellerTaxCode!: string;
+  @IsString() @Matches(/\S/) buyerTaxCode!: string;
+  @Matches(VND_PATTERN) netVnd!: string;
+  @Matches(/^\d+(\.\d+)?$/) vatRatePct!: string;
+  @Matches(VND_PATTERN) vatVnd!: string;
+  @Matches(VND_PATTERN) amountVnd!: string;
+}
+
+export class EvidenceInput {
+  @IsString() @IsNotEmpty() eventType!: string;
+  @IsString() @Matches(/\S/) @MaxLength(255) fileName!: string;
+  @Matches(/^[a-f0-9]{64}$/) sha256!: string;
+  @IsOptional() @IsString() mediaType?: string;
+  @IsOptional()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => Invoice)
+  invoice?: Invoice;
+}
+
+export class ApprovalInput {
+  @IsOptional() @IsString() note?: string;
+}

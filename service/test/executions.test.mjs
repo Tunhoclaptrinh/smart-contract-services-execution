@@ -429,3 +429,170 @@ test("deduplicates activated contracts by package identity and parks an invalid 
     1,
   );
 });
+
+test("records evidence and invoice atomically, then accepts one approval per role", async () => {
+  const id = "MS0416";
+  const path = `/milestones/${id}`;
+  const send = (action, actor, value) =>
+    get(`${path}/${action}`, actor, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(value),
+    });
+  const problem = async (response, status, code) => {
+    assert.equal(response.status, status, await response.clone().text());
+    assert.equal((await response.json()).code, code);
+  };
+  const proof = {
+    eventType: "SERVICE_COMPLETED",
+    fileName: "completion.pdf",
+    sha256: "a".repeat(64),
+  };
+  const invoice = {
+    eventType: "INVOICE",
+    fileName: "invoice.pdf",
+    sha256: "b".repeat(64),
+    invoice: {
+      symbol: "DEMO",
+      number: "01",
+      issueDate: "2026-10-12",
+      sellerTaxCode: "TV4-DEMO",
+      buyerTaxCode: "TV4-BUYER",
+      netVnd: "436363636",
+      vatRatePct: "10",
+      vatVnd: "43636364",
+      amountVnd: "480000000",
+    },
+  };
+
+  await problem(
+    await send(
+      "evidence",
+      { ...buyer, id: "u-legal", role: "LEGAL_REVIEWER" },
+      proof,
+    ),
+    403,
+    "NOT_AUTHORIZED_PARTY",
+  );
+  await problem(await send("approvals", buyer, {}), 409, "MILESTONE_NOT_READY");
+  await problem(
+    await send("approvals", supplier, {}),
+    403,
+    "PERMISSION_DENIED",
+  );
+  await problem(
+    await send("evidence", supplier, {
+      ...proof,
+      organizationId: buyer.organizationId,
+    }),
+    400,
+    "UNKNOWN_FIELD:organizationId",
+  );
+
+  const replies = await Promise.all([
+    send("evidence", supplier, proof),
+    send("evidence", supplier, proof),
+  ]);
+  const accepted = replies.find(({ status }) => status === 201);
+  const replay = replies.find(({ status }) => status === 409);
+  assert.ok(accepted && replay);
+  assert.equal((await accepted.json()).data.status, "WAITING_EVIDENCE");
+  await problem(replay, 409, "DUPLICATE_EVIDENCE");
+
+  await problem(
+    await send("evidence", supplier, { ...invoice, invoice: undefined }),
+    422,
+    "INVOICE_INVALID",
+  );
+  await problem(
+    await send("evidence", supplier, {
+      ...invoice,
+      invoice: { ...invoice.invoice, vatVnd: "0" },
+    }),
+    422,
+    "INVOICE_INVALID",
+  );
+  await problem(
+    await send("evidence", supplier, {
+      ...invoice,
+      invoice: {
+        ...invoice.invoice,
+        netVnd: "100",
+        vatVnd: "0",
+        amountVnd: "100",
+      },
+    }),
+    422,
+    "INVOICE_AMOUNT_MISMATCH",
+  );
+  const submitted = await send("evidence", supplier, invoice);
+  assert.equal(submitted.status, 201, await submitted.clone().text());
+  assert.equal((await submitted.json()).data.status, "WAITING_APPROVAL");
+  await problem(
+    await send(
+      "approvals",
+      { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" },
+      {},
+    ),
+    403,
+    "ROLE_NOT_REQUIRED",
+  );
+  const approved = await send("approvals", buyer, { note: "" });
+  assert.equal(approved.status, 201, await approved.clone().text());
+  assert.equal((await approved.json()).data.status, "PENDING_EVALUATION");
+  await problem(
+    await send("approvals", buyer, {}),
+    409,
+    "ALREADY_APPROVED_BY_ROLE",
+  );
+
+  const { data: milestone } = await (await get(path, buyer)).json();
+  assert.equal(milestone.status, "PENDING_EVALUATION");
+  assert.ok(milestone.pending.every(({ state }) => state === "DONE"));
+  const repository = app.get(Repository);
+  const events = (await repository.list("events")).filter(
+    ({ milestoneId }) => milestoneId === id,
+  );
+  assert.deepEqual(events.map(({ kind }) => kind).sort(), [
+    "APPROVAL",
+    "EVIDENCE",
+    "EVIDENCE",
+  ]);
+  assert.equal(
+    events.find(({ eventType }) => eventType === "INVOICE").invoice.amountVnd,
+    "480000000",
+  );
+  assert.ok(
+    events
+      .filter(({ kind }) => kind === "EVIDENCE")
+      .every(({ verificationStatus }) => verificationStatus === "UNVERIFIED"),
+  );
+  const outbox = (await repository.list("outbox")).filter(
+    ({ event }) => event.subject.id === id,
+  );
+  assert.deepEqual(outbox.map(({ event }) => event.type).sort(), [
+    "approval.recorded",
+    "evidence.submitted",
+    "evidence.submitted",
+  ]);
+});
+
+test("blocks writes to a milestone after payment was requested", async () => {
+  const repository = app.get(Repository);
+  await repository.mutate("milestones", (rows) => {
+    const milestone = rows.find(({ id }) => id === "MS0412");
+    milestone.status = "PAYMENT_REQUESTED";
+    milestone.version++;
+  });
+  const response = await get(
+    "/milestones/MS0412/approvals",
+    { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" },
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    },
+  );
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).code, "MILESTONE_LOCKED");
+});
