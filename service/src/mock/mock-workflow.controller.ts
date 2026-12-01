@@ -15,26 +15,23 @@ import {
   CurrentUser,
   Repository,
   RequirePermission,
-  VND_PATTERN,
   type Actor,
   type RecordEntity,
 } from "@sc/nest-common";
-import { Type } from "class-transformer";
 import {
   IsBoolean,
-  IsISO8601,
   IsIn,
   IsNotEmpty,
-  IsObject,
   IsOptional,
   IsString,
-  Matches,
-  MaxLength,
-  ValidateNested,
 } from "class-validator";
 import { randomUUID } from "node:crypto";
 import { CONTRACTS, type ContractRecord } from "../executions/contracts";
 import { canSee } from "../executions/executions.service";
+import {
+  ApprovalInput,
+  EvidenceInput,
+} from "../executions/milestone-action.dto";
 import {
   MILESTONES,
   type MilestoneRecord,
@@ -42,35 +39,8 @@ import {
 } from "../executions/milestones";
 import { validateMockBody } from "./validate";
 
-class Invoice {
-  @IsString() @IsNotEmpty() symbol!: string;
-  @IsString() @IsNotEmpty() number!: string;
-  @IsISO8601({ strict: true }) issueDate!: string;
-  @IsString() @IsNotEmpty() sellerTaxCode!: string;
-  @IsString() @IsNotEmpty() buyerTaxCode!: string;
-  @Matches(VND_PATTERN) netVnd!: string;
-  @Matches(/^\d+(\.\d+)?$/) vatRatePct!: string;
-  @Matches(VND_PATTERN) vatVnd!: string;
-  @Matches(VND_PATTERN) amountVnd!: string;
-}
-
-class EvidenceInput {
-  @IsString() @IsNotEmpty() eventType!: string;
-  @IsString() @IsNotEmpty() @MaxLength(255) fileName!: string;
-  @Matches(/^[a-f0-9]{64}$/) sha256!: string;
-  @IsOptional() @IsString() mediaType?: string;
-  @IsOptional()
-  @IsObject()
-  @ValidateNested()
-  @Type(() => Invoice)
-  invoice?: Invoice;
-}
-
 class NoteInput {
   @IsString() @IsNotEmpty() note!: string;
-}
-class ApprovalInput {
-  @IsOptional() @IsString() note?: string;
 }
 class ResolutionInput extends NoteInput {
   @IsIn(["RESOLVE", "REQUEST_INFO"]) option!: "RESOLVE" | "REQUEST_INFO";

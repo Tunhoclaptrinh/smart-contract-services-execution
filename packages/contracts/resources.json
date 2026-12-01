@@ -300,6 +300,42 @@
     ]
   },
   {
+    "name": "events",
+    "readOnly": true,
+    "fields": [
+      {
+        "key": "contractId",
+        "type": "string",
+        "ref": "contracts",
+        "required": true
+      },
+      {
+        "key": "milestoneId",
+        "type": "string",
+        "ref": "milestones",
+        "required": true
+      },
+      {
+        "key": "kind",
+        "type": "select",
+        "options": ["EVIDENCE", "APPROVAL"],
+        "required": true
+      },
+      { "key": "actorId", "type": "string", "required": true },
+      { "key": "actorRole", "type": "string", "required": true },
+      { "key": "eventType", "type": "string" },
+      { "key": "fileName", "type": "string" },
+      { "key": "sha256", "type": "string", "pattern": "^[a-f0-9]{64}$" },
+      { "key": "mediaType", "type": "string" },
+      {
+        "key": "verificationStatus",
+        "type": "select",
+        "options": ["UNVERIFIED"]
+      },
+      { "key": "note", "type": "string" }
+    ]
+  },
+  {
     "name": "audit",
     "readOnly": true,
     "fields": [

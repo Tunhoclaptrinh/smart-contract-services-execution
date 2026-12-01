@@ -31,6 +31,9 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 | `executions/contract-imports.service.ts` | Nhận gói qua API quản trị hoặc sự kiện, lưu ảnh chụp và mốc trong một giao dịch |
 | `executions/executions.controller.ts` | Đọc người gọi từ JWT, kiểm quyền và nhận yêu cầu danh sách hoặc chi tiết |
 | `executions/executions.service.ts` | Kiểm phạm vi hợp đồng, tìm kiếm, phân trang và đọc các mốc của hợp đồng |
+| `executions/milestone-action.dto.ts` | DTO chứng từ, hóa đơn và phê duyệt dùng chung với mock |
+| `executions/milestone-actions.controller.ts` | Nhận chứng từ và phê duyệt, kiểm quyền route bằng JWT |
+| `executions/milestone-actions.service.ts` | Kiểm bên nộp, vai trò duyệt, hóa đơn và ghi sự kiện mốc cùng audit và outbox |
 | `mock/mock-app.ts` | Module demo riêng, nạp dữ liệu vào kho file tạm và lắng nghe trên loopback |
 | `mock/mock-auth.controller.ts` | Tài khoản mẫu, đăng nhập, làm mới phiên và đăng xuất demo |
 | `mock/mock-workflow.controller.ts` | Mô phỏng chứng từ, hóa đơn, phê duyệt, từ chối, tranh chấp và ngoại lệ |
@@ -63,6 +66,11 @@ sequenceDiagram
   S->>D: Đọc mốc và hợp đồng trong execution
   S->>S: Kiểm quyền hợp đồng và xác định việc theo điều kiện mốc
   S-->>W: Chi tiết mốc hoặc trang việc cần làm
+  W->>S: POST /api/v1/milestones/{id}/evidence hoặc /approvals
+  S->>S: Kiểm phạm vi, điều kiện mốc và trùng lặp
+  S->>D: Ghi sự kiện, trạng thái mốc, audit và outbox trong cùng giao dịch
+  S-->>W: 201 kèm mã sự kiện và trạng thái mốc
+  S->>R: Relay phát evidence.submitted hoặc approval.recorded
 ```
 
 ## Dữ liệu sở hữu
@@ -74,7 +82,7 @@ Chỉ service này ghi các bảng (collection) dưới đây; service khác h�
 | parties | Bản sao chỉ đọc của các bên (mã theo identity) | chưa |
 | contracts | Dữ liệu danh sách, thành viên và ảnh chụp gói v1 được nhập | có, chỉ đọc |
 | milestones | Mốc của hợp đồng, hạn, số tiền bằng đồng, trạng thái đã lưu và điều kiện `pending` dùng trong API chi tiết | có, chỉ đọc |
-| events | Dòng sự kiện của mốc: chứng từ, phê duyệt, từ chối, tranh chấp | chưa |
+| events | Chứng từ, hóa đơn hoặc phê duyệt đã ghi cho mốc, kèm người gửi | có, chỉ đọc và chưa cấp quyền CRUD |
 | status-history | Lịch sử trạng thái mốc | chưa |
 | amendments | Phụ lục | chưa |
 | exceptions | Ngoại lệ | chưa |
@@ -96,8 +104,9 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `GET /executions` (đã triển khai) | `contracts:read` và đúng bên, thành viên hoặc kiểm soát viên của tổ chức | 400 `INVALID_NUMBER:limit`, 401 `AUTHENTICATION_REQUIRED`, 403 `PERMISSION_DENIED` |
 | `GET /executions/{contractId}` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
 | `GET /milestones/{id}` (đã triển khai) | `contracts:read` và trong phạm vi | 404 `MILESTONE_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` |
-| `POST /milestones/{id}/evidence` | bên có thẩm quyền | 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, `MILESTONE_LOCKED`, 422 `INVOICE_AMOUNT_MISMATCH` |
-| `POST /milestones/{id}/approvals, /rejections` | vai trò duyệt | 409 `ALREADY_APPROVED_BY_ROLE`, 403 `ROLE_NOT_REQUIRED` |
+| `POST /milestones/{id}/evidence` (đã triển khai) | bên có thẩm quyền, trong phạm vi hợp đồng | 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, `MILESTONE_LOCKED`, 422 `INVOICE_INVALID`, `INVOICE_AMOUNT_MISMATCH` |
+| `POST /milestones/{id}/approvals` (đã triển khai) | vai trò bắt buộc của bên mua, trong phạm vi hợp đồng | 409 `ALREADY_APPROVED_BY_ROLE`, `MILESTONE_NOT_READY`, 403 `ROLE_NOT_REQUIRED` |
+| `POST /milestones/{id}/rejections` | vai trò duyệt | 409, 403 theo vai trò |
 | `POST /milestones/{id}/disputes, POST /disputes/{id}/resolution` | theo bên | 409 `DISPUTE_ALREADY_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
 | `POST /milestones/{id}/exceptions, POST /exceptions/{id}/decision` | chủ hợp đồng, kiểm soát viên | 400 `EVENT_NOT_VOIDABLE`, 409 `SELF_APPROVAL_FORBIDDEN` |
 | `GET /tasks` (đã triển khai) | `tasks:read` và trong phạm vi hợp đồng | 400 `INVALID_NUMBER:limit` |
@@ -107,6 +116,12 @@ dùng schema v1 và kiểm dấu băm SHA-256 theo định dạng. TV3 xác minh
 Số tiền trong gói và hóa đơn demo dùng chuỗi đồng nguyên chuẩn theo `money-vnd.v1.json`.
 TV5 và TV4 chốt gói dữ kiện đánh giá và hợp đồng khóa, mở khóa mốc cho S4. Mốc mới nhập ở
 `PENDING_EVALUATION` để chờ phần chấm của decision.
+
+Hai API ghi dùng các điều kiện theo bên và vai trò đã lưu trên mốc. Khi đủ chứng từ, điều kiện
+phê duyệt đang chờ được mở và mốc chuyển `WAITING_APPROVAL`. Khi đã ghi đủ phê duyệt theo yêu cầu,
+mốc chuyển `PENDING_EVALUATION`. Chứng từ được ghi theo metadata khai báo với
+`verificationStatus: UNVERIFIED`, chờ tích hợp tải và xác minh tệp của signing.
+Điều kiện `DONE` ở giai đoạn này biểu thị khai báo hoặc phê duyệt đã được ghi.
 
 ## Chạy mock toàn bộ API TV4
 
@@ -135,9 +150,9 @@ thuộc luồng tích hợp với TV3 và TV5.
 | Ngoại lệ hai người | Chủ hợp đồng đề xuất, `novaan-controller@tv4.test` quyết định | `MS0413`, chứng từ giả lập `MOCK-INVALID-EVIDENCE` |
 | Nhập gói đã ký | `sysadmin@tv4.test` | `POST /contract-imports`, gói v1 |
 
-Các thao tác ghi ngoài nhập gói dùng các endpoint trong bảng Endpoint và chỉ được bật ở server
-mock. Web hiện tải danh sách, chi tiết và việc cần làm từ server này. Có thể thử thao tác ghi qua
-HTTP và tải lại web để xem trạng thái. `service/test/mock.test.mjs` chạy cả 12 thao tác và đăng
+Các thao tác từ chối, tranh chấp và ngoại lệ vẫn được mô phỏng trong server mock.
+Có thể thử thao tác ghi qua HTTP và tải lại web để xem trạng thái.
+`service/test/mock.test.mjs` chạy cả 12 thao tác và đăng
 nhập mock, với PostgreSQL và RabbitMQ bị vô hiệu hóa trong phiên test.
 
 | Endpoint đăng nhập mock | Cách dùng | Lỗi |
@@ -179,11 +194,16 @@ Import `service/postman/execution.postman_collection.json` để chạy sáu req
 trỏ vào gateway và điền `accessToken` của thành viên hợp đồng, `outsideToken` của tài khoản ở tổ
 chức khác có `contracts:read`. Collection không lưu token.
 
+Với Compose đã nạp seed, mở `http://127.0.0.1:5173/submissions/MS0416`. Đăng nhập
+`supplier@phuminh.vn` để gửi `SERVICE_COMPLETED` và hóa đơn tổng `480000000` đồng. Sau đó
+`owner@novaan.vn` duyệt mốc. Kiểm `GET /milestones/MS0416` có `PENDING_EVALUATION` và ba bản
+ghi trong collection `events` của PostgreSQL.
+
 ## Sự kiện
 
 | Phát | Nhận |
 | --- | --- |
-| Audit từ chassis | `contract.activated` v1, trường `data.package`, từ `signing`. Queue `execution.contracts` bỏ qua gói trùng và đưa gói lỗi vào DLQ sau thử lại. |
+| `evidence.submitted` và `approval.recorded` qua outbox, audit từ chassis | `contract.activated` v1, trường `data.package`, từ `signing`. Queue `execution.contracts` bỏ qua gói trùng và đưa gói lỗi vào DLQ sau thử lại. |
 
 ## Nguồn CodeCash
 
@@ -214,6 +234,12 @@ Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã
 - BR-A05 và S2 trong thiết kế BTL. Nhập gói yêu cầu các bên khác nhau, mốc có sequence riêng và
   tổng tiền mốc bằng giá trị hợp đồng. Gói được lưu bất biến cùng các mốc. Kết quả xác minh nội dung
   văn bản do signing chịu trách nhiệm, vì gói v1 chỉ chứa mã băm và thông tin chữ ký.
+- BR-B03, B05, B08, B11 và B13 trong thiết kế BTL. Chuyển kiểm quyền, hóa đơn và phê duyệt từ
+  `domain/actions/evidence.ts`, `approvals.ts` và `shared.ts`. Chứng từ nộp theo từng loại
+  trên mốc. Hóa đơn đối chiếu số đồng nguyên và danh tính bên bán từ gói đã ký nếu có.
+  CodeCash kiểm tệp và chạy engine sau thao tác (§6.1, §9.4). Phần nhận bản ghi thực hiện trước,
+  chờ TV3 xác minh tệp và TV5 chấm luật. Mốc mới nhập chưa có điều kiện do decision cung cấp
+  tiếp tục ở `PENDING_EVALUATION`.
 
 ## Cải tiến so với CodeCash
 
@@ -221,3 +247,5 @@ Những gì làm khác hoặc tốt hơn bản cũ, và vì sao (dùng cho báo 
 
 - D1, D3. Demo chỉ nạp khi bật rõ ràng. Giá trị danh sách dùng chuỗi số nguyên theo đồng, quy đổi
   từ triệu đồng trong seed CodeCash. Mỗi bên lấy cùng danh sách với phạm vi của mình thông qua REST.
+- Cập nhật điều kiện mốc, ghi chứng từ hoặc phê duyệt, audit và outbox cùng một giao dịch
+  để chặn ghi trùng khi nhiều lượt gửi đến cùng lúc.
