@@ -13,7 +13,12 @@ import {
   type ListSpec,
 } from "@sc/nest-common";
 import { CONTRACTS, contractRow, type ContractRecord } from "./contracts";
-import { MILESTONES, milestoneRow, type MilestoneRecord } from "./milestones";
+import {
+  initializeImportedConditions,
+  MILESTONES,
+  milestoneRow,
+  type MilestoneRecord,
+} from "./milestones";
 import { taskInbox } from "./tasks";
 
 const contractList: ListSpec<ReturnType<typeof contractRow>> = {
@@ -71,26 +76,65 @@ export class ExecutionsService {
 
   async get(actor: Actor, contractId: string) {
     const contract = await this.readContract(actor, contractId);
+    const signed = contract.snapshot;
     const milestones = (await this.repository.list(
       MILESTONES,
     )) as MilestoneRecord[];
     return {
-      contract: contractRow(contract),
+      contract: {
+        ...contractRow(contract),
+        ...(signed && {
+          binding: {
+            ruleSetId: signed.ruleSet.id,
+            ruleSetVersion: signed.ruleSet.version,
+            documentSha256: signed.document.sha256,
+            sealedAt: signed.document.sealedAt,
+          },
+        }),
+      },
       milestones: milestones
         .filter((milestone) => milestone.contractId === contract.id)
         .sort((a, b) => a.sequence - b.sequence)
-        .map(milestoneRow),
+        .map((milestone) => {
+          initializeImportedConditions(milestone, signed);
+          return milestoneRow(milestone);
+        }),
     };
   }
 
   async getMilestone(actor: Actor, id: string) {
+    const { milestone } = await this.readMilestone(actor, id);
+    return milestoneRow(milestone);
+  }
+
+  async readMilestone(actor: Actor, id: string) {
     const milestones = (await this.repository.list(
       MILESTONES,
     )) as MilestoneRecord[];
     const milestone = milestones.find((item) => item.id === id);
     if (!milestone) throw new NotFoundException("MILESTONE_NOT_FOUND");
-    await this.readContract(actor, milestone.contractId);
-    return milestoneRow(milestone);
+    const contract = await this.readContract(actor, milestone.contractId);
+    initializeImportedConditions(milestone, contract.snapshot);
+    return { milestone, contract };
+  }
+
+  async getPaymentEligibility(actor: Actor, id: string) {
+    const { milestone, contract } = await this.readMilestone(actor, id);
+    if (actor.organizationId !== contract.buyerId) {
+      throw new ForbiddenException("BUYER_ONLY");
+    }
+    const { status, pending } = milestone;
+    return {
+      milestoneId: id,
+      contractId: contract.id,
+      status,
+      eligible:
+        contract.lifecycle === "ACTIVE" &&
+        (status === "ELIGIBLE_FOR_PAYMENT" || status === "PAID_WITH_PENALTY") &&
+        !pending.some(
+          ({ state, kind }) => state === "BLOCKING" && kind !== "PAYMENT",
+        ),
+    };
   }
 
   async listTasks(actor: Actor, query: ListQuery) {
@@ -101,6 +145,15 @@ export class ExecutionsService {
     const milestones = (await this.repository.list(
       MILESTONES,
     )) as MilestoneRecord[];
+    const snapshots = new Map(
+      visible.map((contract) => [contract.id, contract.snapshot]),
+    );
+    for (const milestone of milestones) {
+      initializeImportedConditions(
+        milestone,
+        snapshots.get(milestone.contractId),
+      );
+    }
     const tasks = taskInbox(actor, visible, milestones);
     const limit = query.limit ?? 20;
     const totalPages = Math.max(1, Math.ceil(tasks.length / limit));

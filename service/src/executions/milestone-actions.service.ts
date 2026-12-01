@@ -16,13 +16,18 @@ import {
 } from "@sc/nest-common";
 import { randomUUID } from "node:crypto";
 import { CONTRACTS, type ContractRecord } from "./contracts";
-import { canSee } from "./executions.service";
+import { canSee, ExecutionsService } from "./executions.service";
 import type {
   ApprovalInput,
+  DisputeResolution,
   EvidenceInput,
   Invoice,
 } from "./milestone-action.dto";
-import { MILESTONES, type MilestoneRecord } from "./milestones";
+import {
+  initializeImportedConditions,
+  MILESTONES,
+  type MilestoneRecord,
+} from "./milestones";
 
 const EVENTS = "events";
 
@@ -32,7 +37,14 @@ type Action =
       verificationStatus: "UNVERIFIED";
       invoice?: Invoice;
     })
-  | { kind: "APPROVAL"; note?: string };
+  | { kind: "APPROVAL"; note?: string }
+  | { kind: "REJECTION"; note: string }
+  | { kind: "DISPUTE_OPENED"; note: string }
+  | {
+      kind: "DISPUTE_RESOLVED" | "REQUEST_INFO";
+      disputeId: string;
+      note: string;
+    };
 
 type MilestoneEvent = RecordEntity &
   Action & {
@@ -47,6 +59,7 @@ type ApplyAction = (
   milestone: MilestoneRecord,
   contract: ContractRecord,
   events: MilestoneEvent[],
+  eventId: string,
 ) => Action;
 
 function checkedInvoice(
@@ -96,10 +109,19 @@ function checkedInvoice(
 }
 
 function updateMilestoneStatus(milestone: MilestoneRecord) {
-  if (milestone.status === "ON_HOLD") return;
   const remaining = milestone.pending.filter(({ state }) => state !== "DONE");
+  if (remaining.some(({ kind }) => kind === "DISPUTE")) {
+    milestone.status = "ON_HOLD";
+    return;
+  }
+  if (milestone.status === "ON_HOLD") return;
+  if (remaining.some(({ kind }) => kind === "REJECTION")) {
+    milestone.status = "PENDING_EVALUATION";
+    return;
+  }
   const needsEvidence = remaining.some(
-    ({ kind }) => kind === "EVIDENCE" || kind === "UNAUTHORIZED",
+    ({ kind }) =>
+      kind === "EVIDENCE" || kind === "UNAUTHORIZED" || kind === "DATA_ISSUE",
   );
   const approvals = remaining.filter(({ kind }) => kind === "APPROVAL");
   for (const approval of approvals) {
@@ -116,9 +138,16 @@ function updateMilestoneStatus(milestone: MilestoneRecord) {
       : "PENDING_EVALUATION";
 }
 
+function disputePending(eventId: string) {
+  return `DISPUTE:${eventId}`;
+}
+
 @Injectable()
 export class MilestoneActionsService {
-  constructor(@Inject(Repository) private readonly repository: Repository) {}
+  constructor(
+    @Inject(Repository) private readonly repository: Repository,
+    @Inject(ExecutionsService) private readonly executions: ExecutionsService,
+  ) {}
 
   submitEvidence(actor: Actor, id: string, input: EvidenceInput) {
     return this.record(actor, id, (milestone, contract, events) => {
@@ -176,6 +205,157 @@ export class MilestoneActionsService {
     });
   }
 
+  reject(actor: Actor, id: string, note: string) {
+    return this.record(actor, id, (milestone, contract, events) => {
+      if (
+        actor.organizationId !== contract.buyerId ||
+        ![
+          "CONTRACT_OWNER",
+          "FINANCE_APPROVER",
+          "SECONDARY_APPROVER",
+          "LEGAL_REVIEWER",
+        ].includes(actor.role)
+      )
+        throw new ForbiddenException("ROLE_NOT_REQUIRED");
+      if (
+        events.some(
+          (event) =>
+            event.kind === "REJECTION" &&
+            event.milestoneId === id &&
+            event.actorId === actor.id,
+        )
+      )
+        throw new ConflictException("ALREADY_VOTED");
+      milestone.pending.push({
+        key: `REJECTION:${actor.id}`,
+        kind: "REJECTION",
+        state: "BLOCKING",
+        side: "BUYER",
+        subject: actor.role,
+      });
+      return { kind: "REJECTION", note: note.trim() };
+    });
+  }
+
+  async listEvidence(actor: Actor, id: string) {
+    await this.executions.readMilestone(actor, id);
+    const events = (await this.repository.list(EVENTS)) as MilestoneEvent[];
+    return events.flatMap((event) =>
+      event.milestoneId === id && event.kind === "EVIDENCE"
+        ? [
+            {
+              id: event.id,
+              eventType: event.eventType,
+              fileName: event.fileName,
+              sha256: event.sha256,
+              submittedAt: event.createdAt,
+              verificationStatus: event.verificationStatus,
+              invoice: event.invoice,
+            },
+          ]
+        : [],
+    );
+  }
+
+  async history(actor: Actor, id: string) {
+    await this.executions.readMilestone(actor, id);
+    const events = (await this.repository.list(EVENTS)) as MilestoneEvent[];
+    return events
+      .filter((event) => event.milestoneId === id)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((event) => ({
+        id: event.id,
+        kind: event.kind,
+        at: event.createdAt,
+        ...("note" in event && { note: event.note }),
+      }));
+  }
+
+  async listDisputes(actor: Actor, id: string) {
+    await this.executions.readMilestone(actor, id);
+    const events = (
+      (await this.repository.list(EVENTS)) as MilestoneEvent[]
+    ).filter((event) => event.milestoneId === id);
+    return events.flatMap((event) =>
+      event.kind === "DISPUTE_OPENED"
+        ? [
+            {
+              id: event.id,
+              note: event.note,
+              openedAt: event.createdAt,
+              status: events.some(
+                (item) =>
+                  item.kind === "DISPUTE_RESOLVED" &&
+                  item.disputeId === event.id,
+              )
+                ? "RESOLVED"
+                : "OPEN",
+              history: events.flatMap((item) =>
+                (item.kind === "DISPUTE_RESOLVED" ||
+                  item.kind === "REQUEST_INFO") &&
+                item.disputeId === event.id
+                  ? [{ kind: item.kind, note: item.note, at: item.createdAt }]
+                  : [],
+              ),
+            },
+          ]
+        : [],
+    );
+  }
+
+  openDispute(actor: Actor, id: string, note: string) {
+    return this.record(actor, id, (milestone, _contract, _events, eventId) => {
+      if (
+        !["CONTRACT_OWNER", "LEGAL_REVIEWER", "SUPPLIER"].includes(actor.role)
+      )
+        throw new ForbiddenException("CANNOT_OPEN_DISPUTE");
+      if (
+        milestone.pending.some(
+          ({ kind, state }) => kind === "DISPUTE" && state !== "DONE",
+        )
+      )
+        throw new ConflictException("DISPUTE_ALREADY_OPEN");
+      milestone.pending.push({
+        key: disputePending(eventId),
+        kind: "DISPUTE",
+        state: "BLOCKING",
+        side: "BUYER",
+        subject: null,
+      });
+      return { kind: "DISPUTE_OPENED", note: note.trim() };
+    });
+  }
+
+  async resolveDispute(
+    actor: Actor,
+    disputeId: string,
+    input: DisputeResolution,
+  ) {
+    const events = (await this.repository.list(EVENTS)) as MilestoneEvent[];
+    const dispute = events.find(
+      (event) => event.id === disputeId && event.kind === "DISPUTE_OPENED",
+    );
+    if (!dispute) throw new NotFoundException("DISPUTE_NOT_FOUND");
+    return this.record(actor, dispute.milestoneId, (milestone, contract) => {
+      if (
+        actor.organizationId !== contract.buyerId ||
+        !["CONTRACT_OWNER", "LEGAL_REVIEWER"].includes(actor.role)
+      )
+        throw new ForbiddenException("CANNOT_RESOLVE_DISPUTE");
+      const condition = milestone.pending.find(
+        ({ key }) => key === disputePending(disputeId),
+      );
+      if (!condition || condition.state === "DONE")
+        throw new ConflictException("DISPUTE_NOT_OPEN");
+      const note = input.note.trim();
+      if (input.option === "REQUEST_INFO")
+        return { kind: "REQUEST_INFO", disputeId, note };
+      condition.state = "DONE";
+      milestone.status = "PENDING_EVALUATION";
+      return { kind: "DISPUTE_RESOLVED", disputeId, note };
+    });
+  }
+
   private record(actor: Actor, id: string, apply: ApplyAction) {
     const now = new Date().toISOString();
     const metadata = { version: 1, createdAt: now, updatedAt: now };
@@ -191,6 +371,7 @@ export class MilestoneActionsService {
         );
         if (!contract || !canSee(contract, actor))
           throw new ForbiddenException("CONTRACT_ACCESS_DENIED");
+        initializeImportedConditions(milestone, contract.snapshot);
         if (
           contract.lifecycle !== "ACTIVE" ||
           ["COMPLETED", "REJECTED", "PAYMENT_REQUESTED"].includes(
@@ -200,8 +381,8 @@ export class MilestoneActionsService {
           throw new ConflictException("MILESTONE_LOCKED");
         }
         const events = tables[EVENTS] as MilestoneEvent[];
-        const action = apply(milestone, contract, events);
         const eventId = randomUUID();
+        const action = apply(milestone, contract, events, eventId);
         events.push({
           ...metadata,
           ...action,
@@ -215,26 +396,52 @@ export class MilestoneActionsService {
         updateMilestoneStatus(milestone);
         milestone.updatedAt = now;
         milestone.version++;
-        enqueue(
-          tables,
-          newEvent({
-            source: "execution",
-            type:
-              action.kind === "EVIDENCE"
-                ? "evidence.submitted"
-                : "approval.recorded",
-            subject: { resource: MILESTONES, id },
-            actor,
-            data:
-              action.kind === "EVIDENCE"
-                ? {
-                    milestoneId: id,
-                    evidenceId: eventId,
-                    eventType: action.eventType,
-                  }
-                : { milestoneId: id, role: actor.role },
-          }),
-        );
+        if (action.kind === "EVIDENCE" || action.kind === "APPROVAL")
+          enqueue(
+            tables,
+            newEvent({
+              source: "execution",
+              type:
+                action.kind === "EVIDENCE"
+                  ? "evidence.submitted"
+                  : "approval.recorded",
+              subject: { resource: MILESTONES, id },
+              actor,
+              data:
+                action.kind === "EVIDENCE"
+                  ? {
+                      milestoneId: id,
+                      evidenceId: eventId,
+                      eventType: action.eventType,
+                    }
+                  : { milestoneId: id, role: actor.role },
+            }),
+          );
+        if (
+          action.kind === "DISPUTE_OPENED" ||
+          action.kind === "DISPUTE_RESOLVED"
+        ) {
+          enqueue(
+            tables,
+            newEvent({
+              source: "execution",
+              type:
+                action.kind === "DISPUTE_OPENED"
+                  ? "dispute.opened"
+                  : "dispute.resolved",
+              subject: { resource: MILESTONES, id },
+              actor,
+              data: {
+                milestoneId: id,
+                disputeId:
+                  action.kind === "DISPUTE_OPENED" ? eventId : action.disputeId,
+                recipientIds: [
+                  ...new Set(contract.members.map(({ userId }) => userId)),
+                ],
+              },
+            }),
+          );
+        }
         return { id: eventId, milestoneId: id, status: milestone.status };
       },
       (result) => [

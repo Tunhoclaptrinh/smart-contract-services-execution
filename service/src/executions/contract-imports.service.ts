@@ -18,7 +18,11 @@ import { validateSync } from "class-validator";
 import { randomUUID } from "node:crypto";
 import { ContractPackageDto } from "./contract-package.dto";
 import { CONTRACTS, type ContractRecord } from "./contracts";
-import { MILESTONES, type MilestoneRecord } from "./milestones";
+import {
+  initializeImportedConditions,
+  MILESTONES,
+  type MilestoneRecord,
+} from "./milestones";
 
 function validatePackage(input: unknown): ContractPackageV1 {
   if (!input || typeof input !== "object" || Array.isArray(input)) {
@@ -128,6 +132,8 @@ export class ContractImportsService implements OnModuleDestroy {
           status: "PENDING_EVALUATION",
           pending: [],
         }));
+        for (const milestone of milestones)
+          initializeImportedConditions(milestone, pkg);
         if (
           milestones.some((m) =>
             tables[MILESTONES].some(({ id }) => id === m.id),

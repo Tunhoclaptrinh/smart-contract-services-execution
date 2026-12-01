@@ -5,6 +5,10 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Thêm kiểm tra điều kiện chi theo trạng thái mốc đã lưu, API đọc chứng từ và lịch sử, thao tác
+  từ chối và luồng mở, yêu cầu bổ sung, giải quyết tranh chấp trên stack thật.
+- Khởi tạo điều kiện chứng từ và vai trò phê duyệt từ gói hợp đồng đã ký để làm việc ngay trên mốc mới.
+
 - Ghi chứng từ, hóa đơn và phê duyệt theo vai trò vào PostgreSQL, kèm cập nhật điều kiện mốc,
   audit và outbox trong một giao dịch. Mốc đủ phê duyệt chuyển sang chờ decision chấm.
 

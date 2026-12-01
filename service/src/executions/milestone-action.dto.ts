@@ -2,6 +2,7 @@ import { VND_PATTERN } from "@sc/nest-common";
 import { Type } from "class-transformer";
 import {
   IsISO8601,
+  IsIn,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -39,4 +40,12 @@ export class EvidenceInput {
 
 export class ApprovalInput {
   @IsOptional() @IsString() note?: string;
+}
+
+export class RequiredNote {
+  @IsString() @Matches(/\S/) @MaxLength(4000) note!: string;
+}
+
+export class DisputeResolution extends RequiredNote {
+  @IsIn(["RESOLVE", "REQUEST_INFO"]) option!: "RESOLVE" | "REQUEST_INFO";
 }
