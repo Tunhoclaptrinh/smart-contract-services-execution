@@ -229,6 +229,77 @@
     ]
   },
   {
+    "name": "contracts",
+    "readOnly": true,
+    "fields": [
+      { "key": "code", "type": "string", "required": true },
+      { "key": "title", "type": "string", "required": true },
+      { "key": "type", "type": "string", "required": true },
+      {
+        "key": "origin",
+        "type": "select",
+        "options": ["DATA_PACK", "SEED", "APP"]
+      },
+      { "key": "buyerId", "type": "string", "required": true },
+      { "key": "buyerName", "type": "string", "required": true },
+      { "key": "supplierId", "type": "string", "required": true },
+      { "key": "supplierName", "type": "string", "required": true },
+      {
+        "key": "valueVnd",
+        "type": "string",
+        "required": true,
+        "pattern": "^[0-9]+$"
+      },
+      { "key": "startDate", "type": "date", "required": true },
+      { "key": "endDate", "type": "date", "required": true },
+      { "key": "lifecycle", "type": "select", "options": ["ACTIVE", "CLOSED"] }
+    ]
+  },
+  {
+    "name": "milestones",
+    "readOnly": true,
+    "fields": [
+      {
+        "key": "contractId",
+        "type": "string",
+        "ref": "contracts",
+        "required": true
+      },
+      {
+        "key": "sequence",
+        "type": "number",
+        "min": 1,
+        "integer": true,
+        "required": true
+      },
+      { "key": "type", "type": "string", "required": true },
+      { "key": "name", "type": "string", "required": true },
+      { "key": "dueDate", "type": "date" },
+      {
+        "key": "plannedVnd",
+        "type": "string",
+        "pattern": "^[0-9]+$",
+        "required": true
+      },
+      {
+        "key": "status",
+        "type": "select",
+        "required": true,
+        "options": [
+          "WAITING_EVIDENCE",
+          "WAITING_APPROVAL",
+          "ELIGIBLE_FOR_PAYMENT",
+          "PAID_WITH_PENALTY",
+          "ON_HOLD",
+          "REJECTED",
+          "PENDING_EVALUATION",
+          "PAYMENT_REQUESTED",
+          "COMPLETED"
+        ]
+      }
+    ]
+  },
+  {
     "name": "audit",
     "readOnly": true,
     "fields": [

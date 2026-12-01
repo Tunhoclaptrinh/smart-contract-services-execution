@@ -1,0 +1,664 @@
+openapi: 3.1.0
+info:
+  title: Execution API
+  version: 0.1.0
+  description: >-
+    Hợp đồng API của TV4. Các thao tác đọc danh sách hợp đồng, chi tiết hợp đồng,
+    mốc, việc cần làm và nhập gói hợp đồng v1 đã triển khai. Các thao tác ghi
+    còn lại theo bản nháp PHAN_TICH_THIET_KE.md §6. Chế độ mock cục bộ hỗ trợ
+    cả 12 thao tác, xem cách chạy trong SERVICE.md.
+x-mock-auth:
+  description: Các route đăng nhập cục bộ chỉ có trong chế độ mock.
+  endpoints:
+    - GET /auth/demo-accounts
+    - POST /auth/demo-login
+    - POST /auth/login
+    - GET /auth/me
+    - POST /auth/refresh
+    - POST /auth/logout
+servers:
+  - url: /api/v1
+    description: Gateway
+  - url: http://127.0.0.1:3005/api/v1
+    description: Chạy riêng execution
+security:
+  - bearerAuth: []
+paths:
+  /executions:
+    get:
+      operationId: listExecutions
+      summary: Liệt kê hợp đồng đã ký trong phạm vi người gọi
+      x-permission: contracts:read
+      description: >-
+        Thành viên phải thuộc đúng tổ chức và bên trong hợp đồng. Kiểm soát
+        viên đọc hợp đồng của tổ chức mình. Ngoài phạm vi, danh sách trả rỗng.
+        Kết quả sắp theo ID hợp đồng. Trang vượt giới hạn trả trang cuối.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: search
+          in: query
+          description: Tìm theo ID, mã, tiêu đề hoặc tên các bên, bỏ dấu và không phân biệt hoa thường.
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Trang kết quả đã lọc theo quyền
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        $ref: "#/components/schemas/ExecutionPage"
+        "400":
+          description: Query không hợp lệ, ví dụ `INVALID_NUMBER:limit`.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+  /executions/{contractId}:
+    parameters:
+      - name: contractId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getExecution
+      summary: Đọc chi tiết hợp đồng đã ký và các mốc
+      x-permission: contracts:read
+      description: >-
+        Cùng phạm vi dữ liệu với danh sách hợp đồng. Các mốc của hợp đồng được
+        xếp theo sequence và có trạng thái, hạn, số tiền bằng đồng và điều kiện thực hiện.
+      responses:
+        "200":
+          description: Chi tiết thực hiện hợp đồng
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [contract, milestones]
+                        properties:
+                          contract: { $ref: "#/components/schemas/Execution" }
+                          milestones:
+                            type: array
+                            items: { $ref: "#/components/schemas/Milestone" }
+        "404":
+          description: Không tìm thấy hợp đồng (`CONTRACT_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Ngoài phạm vi hợp đồng (`CONTRACT_ACCESS_DENIED`) hoặc thiếu quyền (`PERMISSION_DENIED`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /contract-imports:
+    post:
+      operationId: importSignedContract
+      summary: Nhập gói hợp đồng đã ký v1
+      x-permission: contract-imports:create
+      description: >-
+        Quản trị nhập lại gói đã ký. Signing gửi qua contract.activated.
+        Consumer bỏ qua gói trùng theo contract.id và nội dung.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../packages/contracts/schemas/contract-package.v1.json"
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "409":
+          description: Hợp đồng đã nhập (`ALREADY_IMPORTED`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: Gói hợp đồng không hợp lệ (`PACKAGE_INVALID`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: getMilestone
+      summary: Đọc mốc và các điều kiện còn lại
+      x-permission: contracts:read
+      description: Kiểm phạm vi trên hợp đồng chứa mốc.
+      responses:
+        "200":
+          description: Mốc trong phạm vi người gọi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data: { $ref: "#/components/schemas/Milestone" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Ngoài phạm vi hợp đồng (`CONTRACT_ACCESS_DENIED`) hoặc thiếu quyền (`PERMISSION_DENIED`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}/evidence:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: submitEvidence
+      x-mock-available: true
+      summary: Nộp chứng từ hoặc hóa đơn cho mốc
+      x-permission: evidence:submit
+      description: >-
+        Tham chiếu tệp đã lưu ở signing bằng SHA-256. Chứng từ cần xác minh ở
+        VERIFYING. Nếu decision quá thời gian, vẫn trả 201 và chấm lại mốc sau.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/EvidenceInput" }
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+        "403":
+          description: Bên gửi không có thẩm quyền (`NOT_AUTHORIZED_PARTY`, BR-B03).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409":
+          description: Chứng từ trùng (`DUPLICATE_EVIDENCE`, BR-B08) hoặc mốc đã khóa (`MILESTONE_LOCKED`, BR-B11).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: Hóa đơn không hợp lệ (`INVOICE_INVALID`) hoặc lệch giá trị (`INVOICE_AMOUNT_MISMATCH`, BR-B13).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}/approvals:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: approveMilestone
+      x-mock-available: true
+      summary: Ghi phê duyệt của vai trò người gọi
+      x-permission: approvals:vote
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Note" }
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+        "403": { $ref: "#/components/responses/RoleNotRequired" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409": { $ref: "#/components/responses/VoteConflict" }
+  /milestones/{id}/rejections:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: rejectMilestone
+      x-mock-available: true
+      summary: Ghi từ chối mốc và lý do
+      x-permission: approvals:vote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Note"
+                - required: [note]
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+        "403": { $ref: "#/components/responses/RoleNotRequired" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409": { $ref: "#/components/responses/VoteConflict" }
+  /milestones/{id}/disputes:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: openDispute
+      x-mock-available: true
+      summary: Mở tranh chấp trên mốc
+      x-permission: disputes:open
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Note"
+                - required: [note]
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+        "403":
+          description: Người gọi không có quyền mở tranh chấp (`CANNOT_OPEN_DISPUTE`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409":
+          description: Mốc đã có tranh chấp mở (`DISPUTE_ALREADY_OPEN`, BR-B09) hoặc đã khóa (`MILESTONE_LOCKED`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /disputes/{id}/resolution:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID tranh chấp
+        schema: { type: string }
+    post:
+      operationId: resolveDispute
+      x-mock-available: true
+      summary: Giải quyết hoặc yêu cầu thông tin về tranh chấp
+      x-permission: disputes:resolve
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [option, note]
+              properties:
+                option: { enum: [RESOLVE, REQUEST_INFO] }
+                note: { type: string, minLength: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/Recorded" }
+        "403":
+          description: Giải quyết tranh chấp dành cho bên mua có thẩm quyền (`CANNOT_RESOLVE_DISPUTE`, BR-B09).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: Tranh chấp không còn mở (`DISPUTE_NOT_OPEN`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}/exceptions:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: proposeException
+      x-mock-available: true
+      summary: Đề xuất vô hiệu chứng từ sai thẩm quyền
+      x-permission: exceptions:propose
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [eventId, reason]
+              properties:
+                eventId: { type: string, minLength: 1 }
+                reason: { type: string, minLength: 1 }
+      responses:
+        "201": { $ref: "#/components/responses/Created" }
+        "400":
+          description: Sự kiện không đủ điều kiện vô hiệu (`EVENT_NOT_VOIDABLE`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: Đề xuất dành cho chủ hợp đồng (`CONTRACT_OWNER_ONLY`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+  /exceptions/{id}/decision:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID đề xuất ngoại lệ
+        schema: { type: string }
+    post:
+      operationId: decideException
+      x-mock-available: true
+      summary: Duyệt hoặc trả lại đề xuất ngoại lệ
+      x-permission: exceptions:decide
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [approve]
+              properties:
+                approve: { type: boolean }
+                note: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/Recorded" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404":
+          description: Không tìm thấy đề xuất (`EXCEPTION_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: Người đề xuất tự duyệt (`SELF_APPROVAL_FORBIDDEN`, BR-B12) hoặc đề xuất đã xử lý (`EXCEPTION_ALREADY_DECIDED`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /tasks:
+    get:
+      operationId: listTasks
+      summary: Liệt kê việc cần làm của người gọi
+      x-permission: tasks:read
+      description: Tính từ các điều kiện đã lưu của mốc trong phạm vi người gọi.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: Trang công việc
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        allOf:
+                          - $ref: "#/components/schemas/PageInfo"
+                          - required: [items]
+                            properties:
+                              items:
+                                type: array
+                                items: { $ref: "#/components/schemas/Task" }
+        "400":
+          description: Phân trang không hợp lệ, ví dụ `INVALID_NUMBER:limit`.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  parameters:
+    MilestoneId:
+      name: id
+      in: path
+      required: true
+      description: ID mốc
+      schema: { type: string }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+  responses:
+    Unauthorized:
+      description: Thiếu Bearer token (`AUTHENTICATION_REQUIRED`) hoặc token không hợp lệ (`INVALID_SESSION`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    PermissionDenied:
+      description: Thiếu quyền (`PERMISSION_DENIED`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    MilestoneNotFound:
+      description: Không tìm thấy mốc (`MILESTONE_NOT_FOUND`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RoleNotRequired:
+      description: Vai trò người gọi không có trong các vai trò phê duyệt mốc (`ROLE_NOT_REQUIRED`, BR-B05).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    VoteConflict:
+      description: Vai trò đã ghi ý kiến (`ALREADY_APPROVED_BY_ROLE`, BR-B05) hoặc mốc đã khóa (`MILESTONE_LOCKED`).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Created:
+      description: Bản ghi đã tạo
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Receipt" }
+    Recorded:
+      description: Kết quả xử lý đã ghi
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Receipt" }
+  schemas:
+    Success:
+      type: object
+      required: [success, requestId, data]
+      properties:
+        success: { const: true }
+        requestId: { type: string }
+        data: {}
+    Problem:
+      type: object
+      required: [type, title, status, detail, code, statusCode, message]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        statusCode: { type: integer }
+        message: { type: string }
+        instance: { type: string }
+        requestId: { type: string }
+        traceId: { type: string }
+        errors:
+          type: array
+          items:
+            type: object
+            required: [field, code]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              row: { type: integer }
+    Vnd:
+      type: string
+      pattern: "^[0-9]+$"
+      description: Số tiền bằng đồng Việt Nam.
+    Party:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string }
+    Execution:
+      type: object
+      required:
+        [
+          id,
+          code,
+          title,
+          type,
+          origin,
+          buyer,
+          supplier,
+          valueVnd,
+          startDate,
+          endDate,
+          lifecycle,
+        ]
+      properties:
+        id: { type: string }
+        code: { type: string }
+        title: { type: string }
+        type: { type: string }
+        origin: { enum: [DATA_PACK, SEED, APP] }
+        buyer: { $ref: "#/components/schemas/Party" }
+        supplier: { $ref: "#/components/schemas/Party" }
+        valueVnd: { $ref: "#/components/schemas/Vnd" }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        lifecycle: { enum: [ACTIVE, CLOSED] }
+    PageInfo:
+      type: object
+      required: [total, page, limit, totalPages]
+      properties:
+        total: { type: integer, minimum: 0 }
+        page: { type: integer, minimum: 1 }
+        limit: { type: integer, minimum: 1, maximum: 100 }
+        totalPages: { type: integer, minimum: 1 }
+    ExecutionPage:
+      allOf:
+        - $ref: "#/components/schemas/PageInfo"
+        - required: [organizationName, items]
+          properties:
+            organizationName: { type: string }
+            items:
+              type: array
+              items: { $ref: "#/components/schemas/Execution" }
+    Milestone:
+      type: object
+      required:
+        [
+          id,
+          contractId,
+          sequence,
+          type,
+          name,
+          status,
+          dueDate,
+          plannedVnd,
+          pending,
+        ]
+      properties:
+        id: { type: string }
+        contractId: { type: string }
+        sequence: { type: integer, minimum: 1 }
+        type: { type: string }
+        name: { type: string }
+        dueDate: { type: [string, "null"], format: date }
+        plannedVnd: { $ref: "#/components/schemas/Vnd" }
+        status:
+          enum:
+            - WAITING_EVIDENCE
+            - WAITING_APPROVAL
+            - ELIGIBLE_FOR_PAYMENT
+            - PAID_WITH_PENALTY
+            - ON_HOLD
+            - REJECTED
+            - PENDING_EVALUATION
+            - PAYMENT_REQUESTED
+            - COMPLETED
+        pending:
+          type: array
+          items:
+            type: object
+            required: [key, kind, state, side, subject]
+            properties:
+              key: { type: string }
+              kind:
+                enum:
+                  [
+                    EVIDENCE,
+                    APPROVAL,
+                    DISPUTE,
+                    REJECTION,
+                    UNAUTHORIZED,
+                    DATA_ISSUE,
+                    PAYMENT,
+                  ]
+              state: { enum: [DONE, WAITING, BLOCKING] }
+              side: { enum: [BUYER, SUPPLIER] }
+              subject: { type: [string, "null"] }
+    Task:
+      type: object
+      required:
+        [
+          id,
+          kind,
+          group,
+          contractId,
+          contractTitle,
+          milestoneId,
+          sequence,
+          dueDate,
+          conditions,
+        ]
+      properties:
+        id: { type: string }
+        kind: { type: string }
+        group: { enum: [MINE, UPCOMING, WAITING] }
+        contractId: { type: string }
+        contractTitle: { type: string }
+        milestoneId: { type: string }
+        sequence: { type: integer, minimum: 1 }
+        dueDate: { type: [string, "null"], format: date }
+        conditions:
+          { $ref: "#/components/schemas/Milestone/properties/pending" }
+    Receipt:
+      allOf:
+        - $ref: "#/components/schemas/Success"
+        - properties:
+            data:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string }
+    Note:
+      type: object
+      additionalProperties: false
+      properties:
+        note: { type: string, minLength: 1 }
+    EvidenceInput:
+      type: object
+      additionalProperties: false
+      required: [eventType, fileName, sha256]
+      properties:
+        eventType: { type: string, minLength: 1 }
+        fileName: { type: string, minLength: 1, maxLength: 255 }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        mediaType: { type: string }
+        invoice: { $ref: "#/components/schemas/Invoice" }
+      if:
+        properties:
+          eventType: { const: INVOICE }
+      then:
+        required: [invoice]
+    Invoice:
+      type: object
+      additionalProperties: false
+      required:
+        - symbol
+        - number
+        - issueDate
+        - sellerTaxCode
+        - buyerTaxCode
+        - netVnd
+        - vatRatePct
+        - vatVnd
+        - amountVnd
+      properties:
+        symbol: { type: string, minLength: 1 }
+        number: { type: string, minLength: 1 }
+        issueDate: { type: string, format: date }
+        sellerTaxCode: { type: string, minLength: 1 }
+        buyerTaxCode: { type: string, minLength: 1 }
+        netVnd: { $ref: "#/components/schemas/Vnd" }
+        vatRatePct: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$' }
+        vatVnd: { $ref: "#/components/schemas/Vnd" }
+        amountVnd: { $ref: "#/components/schemas/Vnd" }

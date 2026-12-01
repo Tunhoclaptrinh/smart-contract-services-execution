@@ -13,6 +13,15 @@
   ],
   "modules": [
     {
+      "key": "contract-imports",
+      "permissions": [
+        {
+          "key": "contract-imports:create",
+          "grants": { "SYSTEM_ADMIN": "all" }
+        }
+      ]
+    },
+    {
       "key": "contracts",
       "permissions": [
         {
