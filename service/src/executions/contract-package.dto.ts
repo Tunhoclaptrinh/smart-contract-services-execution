@@ -1,5 +1,5 @@
 import { applyDecorators } from "@nestjs/common";
-import type { ContractPackageV1 } from "@sc/nest-common";
+import { VND_PATTERN, type ContractPackageV1 } from "@sc/nest-common";
 import { Type } from "class-transformer";
 import {
   ArrayMinSize,
@@ -24,7 +24,7 @@ const DateOnly = () =>
     IsDateString({ strict: true }),
     Matches(/^\d{4}-\d{2}-\d{2}$/),
   );
-const Vnd = () => Matches(/^\d+$/);
+const Vnd = () => Matches(VND_PATTERN);
 const Sha256 = () => Matches(/^[a-f0-9]{64}$/);
 
 class ContractDto {

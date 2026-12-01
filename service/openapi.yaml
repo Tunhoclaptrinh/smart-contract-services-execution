@@ -477,9 +477,7 @@ components:
               code: { type: string }
               row: { type: integer }
     Vnd:
-      type: string
-      pattern: "^[0-9]+$"
-      description: Số tiền bằng đồng Việt Nam.
+      $ref: "../packages/contracts/schemas/money-vnd.v1.json"
     Party:
       type: object
       required: [id, name]

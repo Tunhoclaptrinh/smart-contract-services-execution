@@ -104,6 +104,7 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 
 Các endpoint chưa đánh dấu triển khai là bản nháp theo `docs/PHAN_TICH_THIET_KE.md` §6. Nhập gói
 dùng schema v1 và kiểm dấu băm SHA-256 theo định dạng. TV3 xác minh bản văn bản gốc và phát sự kiện.
+Số tiền trong gói và hóa đơn demo dùng chuỗi đồng nguyên chuẩn theo `money-vnd.v1.json`.
 TV5 và TV4 chốt gói dữ kiện đánh giá và hợp đồng khóa, mở khóa mốc cho S4. Mốc mới nhập ở
 `PENDING_EVALUATION` để chờ phần chấm của decision.
 

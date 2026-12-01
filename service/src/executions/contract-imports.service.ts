@@ -8,6 +8,7 @@ import {
 import {
   canonical,
   consume,
+  parseVnd,
   Repository,
   type ContractPackageV1,
   type EventBus,
@@ -31,14 +32,14 @@ function validatePackage(input: unknown): ContractPackageV1 {
   }
   const sequence = new Set(pkg.milestones.map((m) => m.sequence));
   const total = pkg.milestones.reduce(
-    (sum, m) => sum + BigInt(m.plannedVnd),
+    (sum, m) => sum + parseVnd(m.plannedVnd),
     0n,
   );
   if (
     pkg.parties.buyer.id === pkg.parties.supplier.id ||
     pkg.contract.start > pkg.contract.end ||
     sequence.size !== pkg.milestones.length ||
-    total !== BigInt(pkg.contract.valueVnd)
+    total !== parseVnd(pkg.contract.valueVnd)
   ) {
     throw new UnprocessableEntityException("PACKAGE_INVALID");
   }

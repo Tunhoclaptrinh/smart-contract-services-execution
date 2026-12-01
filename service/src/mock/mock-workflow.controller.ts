@@ -15,6 +15,7 @@ import {
   CurrentUser,
   Repository,
   RequirePermission,
+  VND_PATTERN,
   type Actor,
   type RecordEntity,
 } from "@sc/nest-common";
@@ -47,10 +48,10 @@ class Invoice {
   @IsISO8601({ strict: true }) issueDate!: string;
   @IsString() @IsNotEmpty() sellerTaxCode!: string;
   @IsString() @IsNotEmpty() buyerTaxCode!: string;
-  @Matches(/^\d+$/) netVnd!: string;
+  @Matches(VND_PATTERN) netVnd!: string;
   @Matches(/^\d+(\.\d+)?$/) vatRatePct!: string;
-  @Matches(/^\d+$/) vatVnd!: string;
-  @Matches(/^\d+$/) amountVnd!: string;
+  @Matches(VND_PATTERN) vatVnd!: string;
+  @Matches(VND_PATTERN) amountVnd!: string;
 }
 
 class EvidenceInput {

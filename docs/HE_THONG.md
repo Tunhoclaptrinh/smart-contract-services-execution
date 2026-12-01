@@ -69,8 +69,8 @@ sequenceDiagram
   G->>I: (khi gặp kid lạ) GET /.well-known/jwks.json
   G->>G: lớp 1: kiểm chữ ký bằng khoá công khai, hạn
   G->>S: chuyển tiếp, giữ x-request-id
-  S->>S: lớp 2: JwtAuthGuard + @RequirePermission (permissions.json)
-  S->>S: lớp 3: phạm vi dữ liệu (tổ chức, thành viên hợp đồng)
+  S->>S: lớp 2: JwtAuthGuard + @RequirePermission (permissions.json kiểm schema khi khởi động)
+  S->>S: lớp 3: phạm vi all / org / own / assigned theo recordScopes (lọc từ danh sách)
   S-->>W: { success, data, requestId } hoặc problem+json
 ```
 
@@ -78,7 +78,10 @@ Chỉ identity giữ khoá riêng; gateway và service khác **không gọi iden
 chữ ký bằng khoá công khai lấy từ JWKS (`JwtAuthGuard` trong chassis). Gọi giữa service dùng
 `ServiceClient` (timeout, thử lại, 503/504; `MODULES.md`).
 Riêng identity kiểm thêm tài khoản còn hoạt động và `tokenVersion` (thu hồi khi đổi mật khẩu,
-đăng xuất, khoá).
+đăng xuất, khoá). Phân quyền theo bản ghi (`contract-drafts` dùng `own` cho `CONTRACT_OWNER` và
+`LEGAL_REVIEWER` thay vì `org`) được cấu hình ngay trong `packages/contracts/permissions.json` qua
+`grants` và `recordScopes` (mỗi service chỉ sửa mục của resource mình sở hữu), được kiểm schema
+ngay khi khởi động và lọc trực tiếp ở tầng danh sách (`BaseService`).
 
 ## 4. Luồng nghiệp vụ chính
 
@@ -96,6 +99,32 @@ Trạng thái hợp đồng: `DRAFT → IN_REVIEW → AGREED → SIGNING → ACT
 trả 409 `INVALID_TRANSITION`. Luật, số tiền, mã trạng thái: `../codecash/docs/NGHIEP_VU.md` (mục 14
 là từ điển trạng thái); câu chuyện đầu–cuối: `../codecash/docs/33_LUONG_NGHIEP_VU_DAU_CUOI.md`.
 
+### 4.2. Sơ đồ sự kiện qua RabbitMQ
+
+Mọi sự kiện dùng phong bì v1 (`packages/contracts/schemas/event-envelope.v1.json`), phát từ outbox lên topic exchange `scw.events` và định tuyến theo `type`. Sự kiện cần gửi thông báo mang `data.recipientIds: string[]` do service phát quyết định (`notifyData` trong chassis); danh mục đầy đủ ở `packages/contracts/events.json`.
+
+```mermaid
+flowchart LR
+  idn["identity"] & ctr["contract"] & sig["signing"] & exe["execution"] & pay["payment"] -->|"audit.entry"| ex["Exchange scw.events (topic)"]
+  ctr -->|"contract.review_requested, contract.agreed (recipientIds)"| ex
+  sig -->|"signing.step_ready, contract.activated, evidence.verified/rejected (recipientIds)"| ex
+  exe -->|"verification.requested; evidence.*, approval.*, dispute.*"| ex
+  dec["decision"] -->|"decision.made, rule_set.published"| ex
+  pay -->|"payment.order_created, payment.settled, payment.failed"| ex
+
+  ex -->|"# (mọi sự kiện)"| qaud["Queue audit.all"]
+  ex -->|"contract.activated, evidence.*, decision.made, payment.settled/failed, rule_set.published"| qexe["Queue execution.*"]
+  ex -->|"verification.requested"| qsig["Queue signing.verifications"]
+
+  qaud --> aud["audit (bản sao chuỗi băm + thông báo theo recipientIds)"]
+  qexe --> exe2["execution"]
+  qsig --> sig2["signing"]
+
+  qaud -. "lỗi sau 3 lần" .-> dlq1["audit.all.dlq"]
+  qexe -. "lỗi sau 3 lần" .-> dlq2["execution.*.dlq"]
+  qsig -. "lỗi sau 3 lần" .-> dlq3["signing.*.dlq"]
+```
+
 ## 5. Quy ước chung mọi service
 
 | Việc | Quy ước | Ở đâu |
@@ -106,6 +135,7 @@ là từ điển trạng thái); câu chuyện đầu–cuối: `../codecash/doc
 | Đầu vào | DTO + `ValidationPipe` toàn cục; CRUD chung kiểm theo `resources.json` | `dto/`, `BaseService` |
 | Danh sách | `/resources/:r` có lọc theo toán tử, cột, facets, nhập, xuất | `MODULES.md` |
 | Lần vết | `x-request-id` từ gateway đi qua mọi service | `bootstrap.ts` |
+| Tiền tệ | Chuỗi số nguyên đồng đầy đủ (`"1000000000"`, schema `money-vnd.v1.json`), tính bằng `BigInt`, hiển thị qua `money.ts` | `money.ts`, `schemas/money-vnd.v1.json` |
 | Nhật ký | ghi qua `Repository.mutate/transact` (chuỗi băm) | `repository.ts` |
 | Dữ liệu | một schema mỗi service (`PG_SCHEMA`), `STORAGE_DRIVER=file` khi test | `postgres-store.ts` |
 

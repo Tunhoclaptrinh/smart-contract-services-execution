@@ -248,7 +248,7 @@
         "key": "valueVnd",
         "type": "string",
         "required": true,
-        "pattern": "^[0-9]+$"
+        "pattern": "^(?:0|[1-9][0-9]*)$"
       },
       { "key": "startDate", "type": "date", "required": true },
       { "key": "endDate", "type": "date", "required": true },
@@ -278,7 +278,7 @@
       {
         "key": "plannedVnd",
         "type": "string",
-        "pattern": "^[0-9]+$",
+        "pattern": "^(?:0|[1-9][0-9]*)$",
         "required": true
       },
       {

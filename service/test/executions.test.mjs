@@ -371,6 +371,12 @@ test("allows an administrator to import a valid package and refuses invalid or r
     });
   const denied = await send(buyer, pkg);
   assert.equal(denied.status, 403);
+  const invalidAmount = await send(admin, {
+    ...pkg,
+    contract: { ...pkg.contract, valueVnd: `0${pkg.contract.valueVnd}` },
+  });
+  assert.equal(invalidAmount.status, 422);
+  assert.equal((await invalidAmount.json()).code, "PACKAGE_INVALID");
   const invalid = await send(admin, {
     ...pkg,
     document: { ...pkg.document, sha256: "fake" },
