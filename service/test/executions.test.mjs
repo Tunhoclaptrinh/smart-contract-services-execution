@@ -1,0 +1,431 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test } from "node:test";
+import {
+  bootstrapService,
+  MemoryBus,
+  newEvent,
+  Repository,
+  signActorToken,
+} from "@sc/nest-common";
+import { executionOptions } from "../dist/execution.module.js";
+import { ContractImportsService } from "../dist/executions/contract-imports.service.js";
+import { seedDemoContracts } from "../dist/executions/demo.js";
+
+let app;
+let dataDir;
+let base;
+
+before(async () => {
+  dataDir = await mkdtemp(join(tmpdir(), "execution-http-"));
+  Object.assign(process.env, {
+    NODE_ENV: "test",
+    PORT: "0",
+    API_HOST: "127.0.0.1",
+    STORAGE_DRIVER: "file",
+    DATA_DIR: dataDir,
+    JWT_KEY_DIR: dataDir,
+    JWT_PRIVATE_KEY: "",
+    JWT_PUBLIC_KEY: "",
+    JWKS_URL: "",
+    BUS_URL: "",
+    EXECUTION_DEMO_DATA: "true",
+  });
+  app = await bootstrapService(executionOptions);
+  base = `${await app.getUrl()}/api/v1`;
+});
+
+after(async () => {
+  await app?.close();
+  if (dataDir) {
+    for (const file of ["records.json", "signing.pem"]) {
+      await rm(join(dataDir, file), { force: true });
+    }
+    await rmdir(dataDir);
+  }
+});
+
+const buyer = { id: "u-owner", organizationId: "B010", role: "CONTRACT_OWNER" };
+const supplier = { id: "u-supplier", organizationId: "S015", role: "SUPPLIER" };
+
+function get(path, actor, options = {}) {
+  const headers = actor
+    ? {
+        Authorization: `Bearer ${signActorToken({
+          email: `${actor.id}@example.test`,
+          displayName: actor.id,
+          roleChipOrganization: actor.organizationId,
+          partyId: null,
+          title: "",
+          permissions: [],
+          ...actor,
+        })}`,
+      }
+    : {};
+  return fetch(`${base}${path}`, {
+    ...options,
+    headers: { ...headers, ...options.headers },
+  });
+}
+
+test("lists signed demo contracts for their buyer and supplier", async () => {
+  for (const actor of [buyer, supplier]) {
+    const response = await get("/executions", actor);
+    assert.equal(response.status, 200);
+    const { success, data, requestId } = await response.json();
+    assert.equal(success, true);
+    assert.ok(requestId);
+    assert.equal(data.total, 2);
+    assert.deepEqual(
+      data.items.map(({ id }) => id),
+      ["CT0103", "CT0104"],
+    );
+    assert.equal(data.items[0].valueVnd, "1850000000");
+    assert.equal(Object.hasOwn(data.items[0], "members"), false);
+  }
+});
+
+test("filters by accent-insensitive text and paginates within the caller's scope", async () => {
+  const response = await get(
+    "/executions?search=phu+minh&limit=1&page=2",
+    buyer,
+  );
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data.page, 2);
+  assert.equal(data.totalPages, 2);
+  assert.equal(data.total, 2);
+  assert.deepEqual(
+    data.items.map(({ id }) => id),
+    ["CT0104"],
+  );
+});
+
+test("requires the right organization and membership, with organization scope for controllers", async () => {
+  for (const actor of [
+    { ...buyer, organizationId: "B999" },
+    { ...buyer, id: "u-absent" },
+    { ...supplier, organizationId: buyer.organizationId },
+  ]) {
+    const response = await get("/executions", actor);
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.deepEqual(data.items, []);
+    assert.equal(data.total, 0);
+  }
+  const response = await get("/executions", {
+    ...buyer,
+    id: "u-novaan-controller",
+    role: "ADMIN_AUDITOR",
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).data.total, 2);
+});
+
+test("returns problem details for missing credentials, denied roles and invalid query fields", async () => {
+  for (const [path, actor, status, code] of [
+    ["/executions", undefined, 401, "AUTHENTICATION_REQUIRED"],
+    [
+      "/executions",
+      { ...buyer, role: "SYSTEM_ADMIN" },
+      403,
+      "PERMISSION_DENIED",
+    ],
+    ["/executions?limit=101", buyer, 400, "INVALID_NUMBER:limit"],
+    [
+      "/executions?organizationId=S015",
+      buyer,
+      400,
+      "UNKNOWN_FIELD:organizationId",
+    ],
+  ]) {
+    const response = await get(path, actor);
+    assert.equal(response.status, status);
+    assert.match(
+      response.headers.get("content-type"),
+      /application\/problem\+json/,
+    );
+    assert.equal((await response.json()).code, code);
+  }
+});
+
+test("keeps contract records out of the generic resource listing", async () => {
+  const response = await get("/resources/contracts", buyer);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data.items, []);
+});
+
+test("returns only the requested contract's milestones in sequence with CodeCash amounts and states", async () => {
+  for (const [actor, id, expected] of [
+    [
+      buyer,
+      "CT0103",
+      [
+        ["MS0411", "370000000", "ELIGIBLE_FOR_PAYMENT"],
+        ["MS0412", "740000000", "WAITING_APPROVAL"],
+        ["MS0413", "555000000", "WAITING_EVIDENCE"],
+        ["MS0414", "185000000", "WAITING_EVIDENCE"],
+      ],
+    ],
+    [
+      supplier,
+      "CT0104",
+      [
+        ["MS0415", "288000000", "ELIGIBLE_FOR_PAYMENT"],
+        ["MS0416", "480000000", "WAITING_EVIDENCE"],
+        ["MS0417", "192000000", "WAITING_EVIDENCE"],
+      ],
+    ],
+  ]) {
+    const response = await get(`/executions/${id}`, actor);
+    assert.equal(response.status, 200);
+    const { data } = await response.json();
+    assert.equal(data.contract.id, id);
+    assert.ok(data.milestones.every((m) => m.contractId === id));
+    assert.deepEqual(
+      data.milestones.map((m) => [m.id, m.plannedVnd, m.status]),
+      expected,
+    );
+    assert.deepEqual(
+      data.milestones.map((m) => m.sequence),
+      expected.map((_, index) => index + 1),
+    );
+    const total = data.milestones.reduce(
+      (sum, m) => sum + BigInt(m.plannedVnd),
+      0n,
+    );
+    assert.equal(total.toString(), data.contract.valueVnd);
+    const blocking = data.milestones[1].pending.filter(
+      (item) => item.state === "BLOCKING",
+    );
+    assert.deepEqual(
+      blocking.map(({ side, subject }) => [side, subject]),
+      id === "CT0103"
+        ? [["BUYER", "FINANCE_APPROVER"]]
+        : [
+            ["SUPPLIER", "SERVICE_COMPLETED"],
+            ["SUPPLIER", "INVOICE"],
+          ],
+    );
+  }
+});
+
+test("rejects unauthorized detail access and returns a specific error for a missing contract", async () => {
+  for (const [id, actor, status, code] of [
+    ["CT0103", undefined, 401, "AUTHENTICATION_REQUIRED"],
+    ["CT0103", { ...buyer, id: "u-absent" }, 403, "CONTRACT_ACCESS_DENIED"],
+    [
+      "CT0103",
+      { ...buyer, organizationId: "B999" },
+      403,
+      "CONTRACT_ACCESS_DENIED",
+    ],
+    ["CT0999", buyer, 404, "CONTRACT_NOT_FOUND"],
+  ]) {
+    const response = await get(`/executions/${id}`, actor);
+    assert.equal(response.status, status);
+    assert.match(
+      response.headers.get("content-type"),
+      /application\/problem\+json/,
+    );
+    const problem = await response.json();
+    assert.equal(problem.code, code);
+    assert.equal(Object.hasOwn(problem, "data"), false);
+  }
+});
+
+test("fills missing demo milestones without duplicating rows or replacing stored state", async () => {
+  const repo = app.get(Repository);
+  await repo.mutate("milestones", (rows) => {
+    rows.splice(
+      rows.findIndex(({ id }) => id === "MS0412"),
+      1,
+    );
+    rows.find(({ id }) => id === "MS0411").status = "COMPLETED";
+  });
+
+  await seedDemoContracts(repo);
+  await seedDemoContracts(repo);
+
+  const response = await get("/executions/CT0103", buyer);
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.deepEqual(
+    data.milestones.map((m) => m.id),
+    ["MS0411", "MS0412", "MS0413", "MS0414"],
+  );
+  assert.equal(data.milestones[0].status, "COMPLETED");
+  assert.equal(data.milestones[1].status, "WAITING_APPROVAL");
+});
+
+test("reads a milestone only within its parent contract's scope", async () => {
+  const response = await get("/milestones/MS0412", supplier);
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data.contractId, "CT0103");
+  assert.equal(data.status, "WAITING_APPROVAL");
+  const forbidden = await get("/milestones/MS0412", {
+    ...buyer,
+    id: "u-absent",
+  });
+  assert.equal(forbidden.status, 403);
+  assert.equal((await forbidden.json()).code, "CONTRACT_ACCESS_DENIED");
+  const missing = await get("/milestones/MS0999", buyer);
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).code, "MILESTONE_NOT_FOUND");
+});
+
+test("groups authenticated tasks by the caller's work and hides other contracts", async () => {
+  const finance = { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" };
+  const response = await get("/tasks", finance);
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.ok(
+    data.items.some(
+      ({ id, group }) => id === "APPROVE_PAYMENT:MS0412" && group === "MINE",
+    ),
+  );
+  assert.ok(
+    data.items.some(
+      ({ id, group }) =>
+        id === "APPROVE_PAYMENT:MS0413" && group === "UPCOMING",
+    ),
+  );
+  assert.ok(data.items.every(({ milestoneId }) => milestoneId !== "MS0411"));
+  const supplierTasks = await get("/tasks", supplier);
+  const issues = (await supplierTasks.json()).data.items;
+  assert.ok(
+    issues.some(
+      ({ id, group }) => id === "SUBMIT_EVIDENCE:MS0416" && group === "MINE",
+    ),
+  );
+  assert.ok(
+    issues.some(
+      ({ id, group }) => id === "FOLLOW_UP:MS0412" && group === "WAITING",
+    ),
+  );
+  assert.ok(!issues.some(({ kind }) => kind === "APPROVE_PAYMENT"));
+  const outside = await get("/tasks", { ...finance, organizationId: "B999" });
+  assert.equal((await outside.json()).data.total, 0);
+  const invalid = await get("/tasks?limit=101", finance);
+  assert.equal(invalid.status, 400);
+  assert.equal((await invalid.json()).code, "INVALID_NUMBER:limit");
+});
+
+function signedPackage(id) {
+  return {
+    schema: "SCW_CONTRACT_PACKAGE_V1",
+    contract: {
+      id,
+      code: id,
+      title: "Signed fixture",
+      type: "GOODS",
+      valueVnd: "900000000000000001",
+      start: "2026-09-01",
+      end: "2027-02-01",
+      approvalPolicy: "SINGLE_BUYER_APPROVAL",
+    },
+    parties: {
+      buyer: { id: "B010", name: "Nova An" },
+      supplier: { id: "S015", name: "Phú Minh" },
+    },
+    members: [{ userId: "u-owner", side: "BUYER", duty: "APPROVER" }],
+    milestones: [
+      {
+        sequence: 1,
+        type: "DELIVERY",
+        due: "2026-10-01",
+        percent: "100",
+        plannedVnd: "900000000000000001",
+        requiredEvents: ["DELIVERY"],
+        approvalRoles: ["CONTRACT_OWNER"],
+      },
+    ],
+    document: {
+      id: "doc-1",
+      sha256: "a".repeat(64),
+      sealedAt: "2026-08-28T04:00:00Z",
+    },
+    signatures: [
+      {
+        step: 1,
+        signerId: "u-owner",
+        signedAt: "2026-08-28T03:00:00Z",
+        level: "SIMULATED",
+      },
+    ],
+    ruleSet: { id: "R_GOODS_STD", version: "1" },
+  };
+}
+
+test("allows an administrator to import a valid package and refuses invalid or repeated imports", async () => {
+  const admin = { id: "u-admin", organizationId: "OPS", role: "SYSTEM_ADMIN" };
+  const pkg = signedPackage("APP-HTTP-1");
+  const send = (actor, body) =>
+    get("/contract-imports", actor, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const denied = await send(buyer, pkg);
+  assert.equal(denied.status, 403);
+  const invalidAmount = await send(admin, {
+    ...pkg,
+    contract: { ...pkg.contract, valueVnd: `0${pkg.contract.valueVnd}` },
+  });
+  assert.equal(invalidAmount.status, 422);
+  assert.equal((await invalidAmount.json()).code, "PACKAGE_INVALID");
+  const invalid = await send(admin, {
+    ...pkg,
+    document: { ...pkg.document, sha256: "fake" },
+  });
+  assert.equal(invalid.status, 422);
+  assert.equal((await invalid.json()).code, "PACKAGE_INVALID");
+  const imported = await send(admin, pkg);
+  assert.equal(imported.status, 201, await imported.clone().text());
+  assert.equal((await imported.json()).data.id, pkg.contract.id);
+  const duplicate = await send(admin, pkg);
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json()).code, "ALREADY_IMPORTED");
+  const { data } = await (
+    await get(`/executions/${pkg.contract.id}`, buyer)
+  ).json();
+  assert.equal(data.milestones.length, 1);
+  assert.equal(data.milestones[0].plannedVnd, "900000000000000001");
+  assert.equal(data.milestones[0].status, "PENDING_EVALUATION");
+  assert.equal(Object.hasOwn(data.contract, "snapshot"), false);
+});
+
+test("deduplicates activated contracts by package identity and parks an invalid event", async () => {
+  const bus = new MemoryBus();
+  await app.get(ContractImportsService).subscribe(bus);
+  const pkg = signedPackage("APP-EVENT-1");
+  const activate = (value) =>
+    newEvent({
+      source: "signing",
+      type: "contract.activated",
+      subject: { resource: "contracts", id: pkg.contract.id },
+      data: { package: value },
+    });
+  const event = activate(pkg);
+  await bus.publish(event);
+  await bus.publish(event);
+  await bus.publish(activate(pkg));
+  const invalid = activate({ ...pkg, signatures: [] });
+  await bus.publish(invalid);
+  assert.deepEqual(await bus.deadLetters("execution.contracts"), [invalid]);
+  const repo = app.get(Repository);
+  assert.equal(
+    (await repo.list("contracts")).filter(({ id }) => id === pkg.contract.id)
+      .length,
+    1,
+  );
+  assert.equal(
+    (await repo.list("milestones")).filter(
+      ({ contractId }) => contractId === pkg.contract.id,
+    ).length,
+    1,
+  );
+});

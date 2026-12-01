@@ -20,7 +20,21 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 
 | Tệp | Làm gì |
 | --- | --- |
-| `main.ts` | Khởi động: `bootstrapService({ module, name, port })` |
+| `main.ts` | Khởi động bằng `bootstrapService` của chassis |
+| `execution.module.ts` | Đăng ký controller, service, guard và cấu hình nạp demo trước khi lắng nghe |
+| `executions/contracts.ts` | Kiểu dữ liệu hợp đồng và các trường trả về web |
+| `executions/demo.ts` | Nạp hai hợp đồng demo đã ký và bảy mốc trong một giao dịch |
+| `executions/demo-milestones.ts` | Trạng thái và điều kiện của bảy mốc từ seed CodeCash |
+| `executions/milestones.ts` | Kiểu bản ghi mốc và các trường mốc trả về web |
+| `executions/tasks.ts` | Gom điều kiện của mốc thành việc cần làm theo bên, vai trò và nhóm ưu tiên |
+| `executions/contract-package.dto.ts` | Kiểm hình dạng gói hợp đồng v1 |
+| `executions/contract-imports.service.ts` | Nhận gói qua API quản trị hoặc sự kiện, lưu ảnh chụp và mốc trong một giao dịch |
+| `executions/executions.controller.ts` | Đọc người gọi từ JWT, kiểm quyền và nhận yêu cầu danh sách hoặc chi tiết |
+| `executions/executions.service.ts` | Kiểm phạm vi hợp đồng, tìm kiếm, phân trang và đọc các mốc của hợp đồng |
+| `mock/mock-app.ts` | Module demo riêng, nạp dữ liệu vào kho file tạm và lắng nghe trên loopback |
+| `mock/mock-auth.controller.ts` | Tài khoản mẫu, đăng nhập, làm mới phiên và đăng xuất demo |
+| `mock/mock-workflow.controller.ts` | Mô phỏng chứng từ, hóa đơn, phê duyệt, từ chối, tranh chấp và ngoại lệ |
+| `mock/validate.ts` | Dùng DTO kiểm đầu vào của các API mock |
 
 ## Sơ đồ luồng
 
@@ -29,9 +43,26 @@ Luồng chính của service (Mermaid). Sửa khi đổi luồng, thêm lời g�
 ```mermaid
 sequenceDiagram
   participant W as Web (qua gateway)
-  participant S as service
-  W->>S: (endpoint)
-  S-->>W: (kết quả)
+  participant S as execution
+  participant D as Kho dữ liệu execution
+  participant R as RabbitMQ
+  R->>S: contract.activated từ signing
+  S->>S: Kiểm gói v1 và phát hiện gói đã nhập
+  S->>D: Lưu ảnh chụp hợp đồng, mốc và audit cùng giao dịch
+  W->>S: GET /api/v1/executions (Bearer JWT, page, limit, search)
+  S->>S: Kiểm JWT và contracts:read
+  S->>D: Đọc contracts
+  S->>S: Lọc theo bên và thành viên hợp đồng, rồi tìm kiếm và phân trang
+  S-->>W: Trang hợp đồng trong phạm vi người gọi
+  W->>S: GET /api/v1/executions/{contractId} (Bearer JWT)
+  S->>D: Tìm hợp đồng theo ID
+  S->>S: Kiểm phạm vi của người gọi
+  S->>D: Đọc các mốc của hợp đồng được phép xem
+  S-->>W: Hợp đồng và các mốc theo sequence
+  W->>S: GET /api/v1/milestones/{id} hoặc /api/v1/tasks
+  S->>D: Đọc mốc và hợp đồng trong execution
+  S->>S: Kiểm quyền hợp đồng và xác định việc theo điều kiện mốc
+  S-->>W: Chi tiết mốc hoặc trang việc cần làm
 ```
 
 ## Dữ liệu sở hữu
@@ -41,8 +72,8 @@ Chỉ service này ghi các bảng (collection) dưới đây; service khác h�
 | Collection | Ý nghĩa | Khai báo trong `packages/contracts/resources.json`? |
 | --- | --- | --- |
 | parties | Bản sao chỉ đọc của các bên (mã theo identity) | chưa |
-| contracts | Ảnh chụp bất biến của hợp đồng đã ký (gói v1) | chưa |
-| milestones | Mốc đang thực hiện và trạng thái | chưa |
+| contracts | Dữ liệu danh sách, thành viên và ảnh chụp gói v1 được nhập | có, chỉ đọc |
+| milestones | Mốc của hợp đồng, hạn, số tiền bằng đồng, trạng thái đã lưu và điều kiện `pending` dùng trong API chi tiết | có, chỉ đọc |
 | events | Dòng sự kiện của mốc: chứng từ, phê duyệt, từ chối, tranh chấp | chưa |
 | status-history | Lịch sử trạng thái mốc | chưa |
 | amendments | Phụ lục | chưa |
@@ -51,27 +82,108 @@ Chỉ service này ghi các bảng (collection) dưới đây; service khác h�
 
 Bản dự kiến theo `docs/PHAN_TICH_THIET_KE.md` §3; chủ service sửa khi chốt.
 
+`contracts` có hai bên nên dùng `buyerId` và `supplierId`. API nghiệp vụ áp dụng quyền theo hai
+bên và thành viên trước khi trả hợp đồng hoặc mốc. `contracts` và `milestones` bỏ trường
+`organizationId`. Chi tiết mốc chỉ đi qua API nghiệp vụ có kiểm quyền trên hợp đồng cha.
+
 ## Endpoint
 
 Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi nghiệp vụ 4xx kèm mã.
 
 | Phương thức, đường dẫn | Quyền | Lỗi nghiệp vụ |
 | --- | --- | --- |
-| `POST /contract-imports` | service signing (sự kiện), quản trị | 409 `ALREADY_IMPORTED`, 422 `PACKAGE_INVALID` |
-| `GET /executions, GET /executions/{contractId}` | thành viên | 404 |
-| `GET /milestones/{id}` | thành viên | 404 |
+| `POST /contract-imports` (đã triển khai) | `contract-imports:create` của `SYSTEM_ADMIN`, signing gửi bằng sự kiện | 403 `PERMISSION_DENIED`, 409 `ALREADY_IMPORTED`, 422 `PACKAGE_INVALID` |
+| `GET /executions` (đã triển khai) | `contracts:read` và đúng bên, thành viên hoặc kiểm soát viên của tổ chức | 400 `INVALID_NUMBER:limit`, 401 `AUTHENTICATION_REQUIRED`, 403 `PERMISSION_DENIED` |
+| `GET /executions/{contractId}` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
+| `GET /milestones/{id}` (đã triển khai) | `contracts:read` và trong phạm vi | 404 `MILESTONE_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` |
 | `POST /milestones/{id}/evidence` | bên có thẩm quyền | 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, `MILESTONE_LOCKED`, 422 `INVOICE_AMOUNT_MISMATCH` |
 | `POST /milestones/{id}/approvals, /rejections` | vai trò duyệt | 409 `ALREADY_APPROVED_BY_ROLE`, 403 `ROLE_NOT_REQUIRED` |
-| `POST /milestones/{id}/disputes, POST /disputes/{id}/resolution` | theo bên | 409 `DISPUTE_ALREADY_OPEN`, 403 |
-| `POST /milestones/{id}/exceptions, POST /exceptions/{id}/decision` | chủ hợp đồng, kiểm soát viên | 409 `SELF_APPROVAL_FORBIDDEN` |
-| `GET /tasks` | đã đăng nhập |  |
+| `POST /milestones/{id}/disputes, POST /disputes/{id}/resolution` | theo bên | 409 `DISPUTE_ALREADY_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
+| `POST /milestones/{id}/exceptions, POST /exceptions/{id}/decision` | chủ hợp đồng, kiểm soát viên | 400 `EVENT_NOT_VOIDABLE`, 409 `SELF_APPROVAL_FORBIDDEN` |
+| `GET /tasks` (đã triển khai) | `tasks:read` và trong phạm vi hợp đồng | 400 `INVALID_NUMBER:limit` |
 
-Bản dự kiến theo `docs/PHAN_TICH_THIET_KE.md` §6 (chưa làm); `openapi.yaml` là bản chi tiết.
+Các endpoint chưa đánh dấu triển khai là bản nháp theo `docs/PHAN_TICH_THIET_KE.md` §6. Nhập gói
+dùng schema v1 và kiểm dấu băm SHA-256 theo định dạng. TV3 xác minh bản văn bản gốc và phát sự kiện.
+Số tiền trong gói và hóa đơn demo dùng chuỗi đồng nguyên chuẩn theo `money-vnd.v1.json`.
+TV5 và TV4 chốt gói dữ kiện đánh giá và hợp đồng khóa, mở khóa mốc cho S4. Mốc mới nhập ở
+`PENDING_EVALUATION` để chờ phần chấm của decision.
+
+## Chạy mock toàn bộ API TV4
+
+Từ repo `btl-backend-execution`, chạy:
+
+```powershell
+pnpm.cmd --filter @sc/execution-service mock
+```
+
+Lệnh dùng thư mục `btl-frontend` cùng cấp với các dependency đã cài. Mở **http://127.0.0.1:5173**,
+chọn **Tài khoản demo** trên màn đăng nhập. Có thể nhập `owner@tv4.test` và mật khẩu demo `demo-tv4`.
+API mặc định là `http://127.0.0.1:3000/api/v1`. Đặt `EXECUTION_MOCK_PORT` nếu cổng 3000 đang dùng.
+Thêm `--api-only` sau `mock` để chỉ chạy API.
+
+Mock nạp `CT0103`, `CT0104`, bảy mốc và bảy tài khoản mẫu. Chế độ này dùng file tạm cho mỗi lần
+chạy. Khởi động lại sẽ về dữ liệu ban đầu. Identity, kết quả xử lý và dữ liệu phụ thuộc đều được
+mô phỏng cục bộ. Trạng thái mock chỉ phục vụ demo. Việc kiểm chữ ký, tính tiền và chấm luật thật
+thuộc luồng tích hợp với TV3 và TV5.
+
+| Ca demo | Tài khoản | Dữ liệu hoặc route |
+| --- | --- | --- |
+| Danh sách hợp đồng và Việc cần làm | `owner@tv4.test` hoặc `supplier@tv4.test` | `CT0103`, `CT0104` |
+| Chứng từ và hóa đơn | `supplier@tv4.test` | `MS0416` chờ `SERVICE_COMPLETED` và `INVOICE`, giá trị mốc `480000000` đồng |
+| Phê duyệt và từ chối | `finance@tv4.test` | Phê duyệt `MS0412`, có thể thử từ chối trên `MS0417` |
+| Tranh chấp | Nhà cung cấp mở, chủ hợp đồng giải quyết | `MS0414` |
+| Ngoại lệ hai người | Chủ hợp đồng đề xuất, `novaan-controller@tv4.test` quyết định | `MS0413`, chứng từ giả lập `MOCK-INVALID-EVIDENCE` |
+| Nhập gói đã ký | `sysadmin@tv4.test` | `POST /contract-imports`, gói v1 |
+
+Các thao tác ghi ngoài nhập gói dùng các endpoint trong bảng Endpoint và chỉ được bật ở server
+mock. Web hiện tải danh sách, chi tiết và việc cần làm từ server này. Có thể thử thao tác ghi qua
+HTTP và tải lại web để xem trạng thái. `service/test/mock.test.mjs` chạy cả 12 thao tác và đăng
+nhập mock, với PostgreSQL và RabbitMQ bị vô hiệu hóa trong phiên test.
+
+| Endpoint đăng nhập mock | Cách dùng | Lỗi |
+| --- | --- | --- |
+| `GET /auth/demo-accounts` | Danh sách tài khoản giả lập | |
+| `POST /auth/demo-login`, `POST /auth/login` | Email demo, hoặc email và mật khẩu demo | 400 `INVALID_INPUT`, 401 `INVALID_CREDENTIALS` |
+| `GET /auth/me` | Bearer token của phiên mock | 401 `AUTHENTICATION_REQUIRED` |
+| `POST /auth/refresh`, `POST /auth/logout` | Cookie của phiên mock | 401 `INVALID_SESSION` khi không thể làm mới phiên |
+
+## Chạy thử hợp đồng và mốc
+
+Trong repo `execution`, bật nạp dữ liệu demo và dùng kho file cục bộ. Chạy bằng PowerShell:
+
+```powershell
+$env:STORAGE_DRIVER = 'file'
+$env:EXECUTION_DEMO_DATA = 'true'
+pnpm.cmd dev
+```
+
+Gọi các URL sau với Bearer JWT hợp lệ của tài khoản demo `u-owner` (`B010`) hoặc `u-supplier`
+(`S015`):
+
+- `GET http://127.0.0.1:3005/api/v1/executions?search=phu+minh&limit=1`
+- `GET http://127.0.0.1:3005/api/v1/executions/CT0103` trả bốn mốc. Mốc 2 đang chờ phê duyệt tài chính.
+- `GET http://127.0.0.1:3005/api/v1/executions/CT0104` trả ba mốc. Mốc 2 đang chờ chứng từ.
+- `GET http://127.0.0.1:3005/api/v1/milestones/MS0412` xem mốc giao hàng của `CT0103`.
+- `GET http://127.0.0.1:3005/api/v1/tasks?page=1&limit=20` xem việc của người gọi.
+
+Seed chỉ chạy khi bật biến môi trường. Chạy lại bổ sung mốc còn thiếu cho hợp đồng demo đã tồn tại
+và giữ dữ liệu đã lưu. `pnpm.cmd test` tự khởi động service với kho tạm và token test để kiểm tra
+cả quyền lẫn định dạng lỗi.
+
+Khi chạy với PostgreSQL, đặt `STORAGE_DRIVER=postgres`, `DATABASE_URL` trỏ vào database của
+execution và `PG_SCHEMA=execution`. Bốn API đọc đã được kiểm chứng qua gateway với PostgreSQL 18,
+bao gồm đọc lại sau khi tắt seed và khởi động lại service. Đặt `DATABASE_URL` vào database thử
+nghiệm khi chạy test để bộ test chassis kiểm luôn PostgreSQL.
+
+Import `service/postman/execution.postman_collection.json` để chạy sáu request demo. Cài `baseUrl`
+trỏ vào gateway và điền `accessToken` của thành viên hợp đồng, `outsideToken` của tài khoản ở tổ
+chức khác có `contracts:read`. Collection không lưu token.
 
 ## Sự kiện
 
 | Phát | Nhận |
 | --- | --- |
+| Audit từ chassis | `contract.activated` v1, trường `data.package`, từ `signing`. Queue `execution.contracts` bỏ qua gói trùng và đưa gói lỗi vào DLQ sau thử lại. |
 
 ## Nguồn CodeCash
 
@@ -79,11 +191,33 @@ Tệp trong `../codecash` chuyển vào service này (xem `docs/DOI_CHIEU_CODECA
 
 | Tệp cũ | Sang | Trạng thái |
 | --- | --- | --- |
+| `domain/views/contracts.ts` (`contractList`), `domain/lists.ts` (`listContracts`) | `executions.service.ts` | Đã chuyển phần danh sách, tìm kiếm và phân trang |
+| `domain/views/contracts.ts` (`contractOverview`), `domain/context.ts` (`contract`, `milestoneRow`) | `executions.service.ts`, `milestones.ts` | Đã chuyển phần đọc hợp đồng, đọc mốc theo quyền và xếp mốc theo thứ tự |
+| `domain/views/tasks.ts` (`taskInbox`) | `tasks.ts` | Đã chuyển nhóm việc của các mốc thực hiện dựa trên điều kiện đã lưu |
+| `domain/context.ts` (`canSee`, `contractRow`), `domain/records.ts` | `executions.service.ts`, `contracts.ts` | Đã chuyển các trường danh sách và phạm vi xem |
+| `domain/seed.ts`, `domain/factory.ts` (`milestonesFor`), `domain/views/responsibility.ts` (`pendingItems`) | `demo.ts`, `demo-milestones.ts` | Đã chuyển hai hợp đồng và bảy mốc cùng bản chụp điều kiện sau khi chấm bằng WORKFLOW |
 
 ## Rà soát nghiệp vụ
 
 Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã xử lý thế nào.
 
+- `NGHIEP_VU.md` §2.2, §9.5 và lớp quyền dữ liệu trong thiết kế BTL §2. CodeCash lọc chủ yếu theo
+  tổ chức. Danh sách execution kiểm thêm thành viên theo bên của gói hợp đồng. Kiểm soát viên vẫn
+  đọc hợp đồng của chính tổ chức mình theo §2.2.
+- `NGHIEP_VU.md` §9.3, §14.4. CodeCash tính trạng thái tổng hợp từ kết quả các mốc. Danh sách đầu
+  tiên trả trường `lifecycle` đã lưu. Trạng thái tổng hợp sẽ được bổ sung khi kết nối decision.
+- `NGHIEP_VU.md` §14.3, §14.13. API Chi tiết mốc và Việc cần làm dùng trạng thái và điều kiện đã lưu.
+  Việc theo nhóm `MINE`, `UPCOMING`, `WAITING` giữ thứ tự ưu tiên theo nhóm và hạn. Chi tiết người
+  thực hiện, cảnh báo quá hạn và việc của phụ lục, thanh lý sẽ được bổ sung khi triển khai các luồng đó.
+- `NGHIEP_VU.md` §9.2, §14.3. Chú thích seed cũ gọi mốc đầu `CT0104` là đã chi. Seed thực tế chưa
+  có lệnh chi cho mốc, nên dữ liệu demo giữ `ELIGIBLE_FOR_PAYMENT` theo kết quả chấm.
+- BR-A05 và S2 trong thiết kế BTL. Nhập gói yêu cầu các bên khác nhau, mốc có sequence riêng và
+  tổng tiền mốc bằng giá trị hợp đồng. Gói được lưu bất biến cùng các mốc. Kết quả xác minh nội dung
+  văn bản do signing chịu trách nhiệm, vì gói v1 chỉ chứa mã băm và thông tin chữ ký.
+
 ## Cải tiến so với CodeCash
 
 Những gì làm khác hoặc tốt hơn bản cũ, và vì sao (dùng cho báo cáo).
+
+- D1, D3. Demo chỉ nạp khi bật rõ ràng. Giá trị danh sách dùng chuỗi số nguyên theo đồng, quy đổi
+  từ triệu đồng trong seed CodeCash. Mỗi bên lấy cùng danh sách với phạm vi của mình thông qua REST.

@@ -1,0 +1,173 @@
+{
+  "info": {
+    "name": "TV4 — Execution",
+    "description": "Bật EXECUTION_DEMO_DATA. Gán accessToken của chủ hợp đồng B010 hoặc nhà cung cấp S015. Dùng outsideToken của tài khoản có contracts:read ở tổ chức khác. Các token để trống trong collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3000/api/v1"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "outsideToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Danh sách hợp đồng demo",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/executions?limit=1"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Nội dung phản hồi', () => { pm.expect(pm.response.json().data.items).to.have.lengthOf(1); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chi tiết hợp đồng CT0103",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/executions/CT0103"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Nội dung phản hồi', () => { pm.expect(pm.response.json().data.milestones).to.have.lengthOf(4); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Chi tiết mốc giao hàng",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/milestones/MS0412"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Nội dung phản hồi', () => { pm.expect(pm.response.json().data.status).to.eql('WAITING_APPROVAL'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Việc cần làm",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/tasks?page=1&limit=20"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Nội dung phản hồi', () => { pm.expect(pm.response.json().data.items).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Hợp đồng ngoài phạm vi",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{outsideToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/executions/CT0103"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 403', () => pm.response.to.have.status(403));",
+              "pm.test('Nội dung phản hồi', () => { pm.expect(pm.response.json().code).to.eql('CONTRACT_ACCESS_DENIED'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Mốc không tồn tại",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "Authorization",
+            "value": "Bearer {{accessToken}}"
+          }
+        ],
+        "url": "{{baseUrl}}/milestones/MS0999"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('Nội dung phản hồi', () => { pm.expect(pm.response.json().code).to.eql('MILESTONE_NOT_FOUND'); });"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

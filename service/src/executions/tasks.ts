@@ -1,0 +1,124 @@
+import type { Actor } from "@sc/nest-common";
+import type { ContractRecord } from "./contracts";
+import type { Milestone, PendingItem } from "./milestones";
+
+type TaskKind =
+  | "SUBMIT_EVIDENCE"
+  | "RESUBMIT_EVIDENCE"
+  | "APPROVE_PAYMENT"
+  | "RESOLVE_DISPUTE"
+  | "REVIEW_EXCEPTION"
+  | "TRANSFER_PAYMENT"
+  | "FOLLOW_UP";
+type TaskGroup = "MINE" | "UPCOMING" | "WAITING";
+
+const GROUP_ORDER: Record<TaskGroup, number> = {
+  MINE: 0,
+  UPCOMING: 1,
+  WAITING: 2,
+};
+
+function myTask(
+  item: PendingItem,
+  actor: Actor,
+  contract: ContractRecord,
+): TaskKind | undefined {
+  const orgId = item.side === "BUYER" ? contract.buyerId : contract.supplierId;
+  if (actor.organizationId !== orgId) return;
+  const recorder = item.side === "BUYER" ? "LEGAL_REVIEWER" : "SUPPLIER";
+  switch (item.kind) {
+    case "EVIDENCE":
+    case "UNAUTHORIZED":
+      if (actor.role === recorder) return "SUBMIT_EVIDENCE";
+      break;
+    case "APPROVAL":
+      if (actor.role === item.subject) return "APPROVE_PAYMENT";
+      break;
+    case "DISPUTE":
+      if (actor.role === "CONTRACT_OWNER" || actor.role === "LEGAL_REVIEWER")
+        return "RESOLVE_DISPUTE";
+      break;
+    case "DATA_ISSUE":
+      if (actor.role === "CONTRACT_OWNER") return "REVIEW_EXCEPTION";
+      break;
+    case "PAYMENT":
+      if (actor.role === "FINANCE_APPROVER") return "TRANSFER_PAYMENT";
+      break;
+  }
+}
+
+function taskRow(
+  contract: ContractRecord,
+  milestone: Milestone,
+  kind: TaskKind,
+  group: TaskGroup,
+  conditions: PendingItem[],
+) {
+  return {
+    id: `${kind}:${milestone.id}`,
+    kind,
+    group,
+    contractId: contract.id,
+    contractTitle: contract.title,
+    milestoneId: milestone.id,
+    sequence: milestone.sequence,
+    dueDate: milestone.dueDate,
+    conditions,
+  };
+}
+
+export function taskInbox(
+  actor: Actor,
+  contracts: ContractRecord[],
+  milestones: Milestone[],
+) {
+  const active = new Map(
+    contracts
+      .filter((contract) => contract.lifecycle === "ACTIVE")
+      .map((contract) => [contract.id, contract]),
+  );
+  const rows: ReturnType<typeof taskRow>[] = [];
+  for (const milestone of milestones) {
+    const contract = active.get(milestone.contractId);
+    if (!contract || ["COMPLETED", "REJECTED"].includes(milestone.status))
+      continue;
+    const blocking: PendingItem[] = [];
+    const mine = new Map<TaskKind, PendingItem[]>();
+    for (const item of milestone.pending) {
+      if (item.state === "DONE") continue;
+      if (item.state === "BLOCKING") blocking.push(item);
+      const kind = myTask(item, actor, contract);
+      if (kind) mine.set(kind, [...(mine.get(kind) ?? []), item]);
+    }
+    let mineNow = false;
+    for (const [kind, items] of mine) {
+      const now = items.some((item) => item.state === "BLOCKING");
+      if (!now && (kind === "TRANSFER_PAYMENT" || kind === "REVIEW_EXCEPTION"))
+        continue;
+      mineNow ||= now;
+      const task =
+        kind === "SUBMIT_EVIDENCE" &&
+        items.some((item) => item.kind === "UNAUTHORIZED")
+          ? "RESUBMIT_EVIDENCE"
+          : kind;
+      rows.push(
+        taskRow(contract, milestone, task, now ? "MINE" : "UPCOMING", items),
+      );
+    }
+    if (
+      !mineNow &&
+      blocking.length &&
+      ["CONTRACT_OWNER", "LEGAL_REVIEWER", "SUPPLIER"].includes(actor.role)
+    ) {
+      rows.push(taskRow(contract, milestone, "FOLLOW_UP", "WAITING", blocking));
+    }
+  }
+  return rows.sort(
+    (a, b) =>
+      GROUP_ORDER[a.group] - GROUP_ORDER[b.group] ||
+      Number(a.kind === "TRANSFER_PAYMENT") -
+        Number(b.kind === "TRANSFER_PAYMENT") ||
+      (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999") ||
+      a.id.localeCompare(b.id),
+  );
+}

@@ -625,6 +625,15 @@
           }
         }
       ]
+    },
+    {
+      "key": "contract-imports",
+      "permissions": [
+        {
+          "key": "contract-imports:create",
+          "grants": { "SYSTEM_ADMIN": "all" }
+        }
+      ]
     }
   ],
   "recordScopes": {
