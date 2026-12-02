@@ -1,4 +1,4 @@
-import type { RecordEntity } from "@sc/nest-common";
+import type { ContractPackageV1, RecordEntity } from "@sc/nest-common";
 
 export const MILESTONES = "milestones";
 
@@ -40,6 +40,57 @@ export interface Milestone {
 
 export interface MilestoneRecord extends RecordEntity, Milestone {
   organizationId?: never;
+}
+
+const evidenceSide = new Map<string, PendingItem["side"]>([
+  ["CONTRACT_SIGNED", "BUYER"],
+  ["KICKOFF_CONFIRMED", "BUYER"],
+  ["REQUIREMENTS_APPROVED", "BUYER"],
+  ["UAT_PASSED", "BUYER"],
+  ["ACCEPTANCE", "BUYER"],
+  ["DELIVERY", "SUPPLIER"],
+  ["INVOICE", "SUPPLIER"],
+  ["GO_LIVE", "SUPPLIER"],
+  ["SERVICE_ACTIVATED", "SUPPLIER"],
+  ["SERVICE_COMPLETED", "SUPPLIER"],
+  ["WARRANTY_COMPLETED", "SUPPLIER"],
+]);
+
+/** Seed execution work from signed terms before the first decision. Also reads old v1 imports. */
+export function initializeImportedConditions(
+  milestone: MilestoneRecord,
+  snapshot?: ContractPackageV1,
+) {
+  if (milestone.pending.length || milestone.status !== "PENDING_EVALUATION")
+    return;
+  const terms = snapshot?.milestones.find(
+    ({ sequence }) => sequence === milestone.sequence,
+  );
+  if (!terms) return;
+
+  const required = [...new Set(terms.requiredEvents)];
+  const needsEvidence = required.some((event) => event !== "CONTRACT_SIGNED");
+  milestone.pending = [
+    ...required.map((subject): PendingItem => {
+      const side = evidenceSide.get(subject);
+      return {
+        key: `EVENT:${subject}`,
+        kind: side ? "EVIDENCE" : "DATA_ISSUE",
+        side: side ?? "BUYER",
+        subject,
+        state: subject === "CONTRACT_SIGNED" ? "DONE" : "BLOCKING",
+      };
+    }),
+    ...[...new Set(terms.approvalRoles)].map((subject): PendingItem => ({
+      key: `APPROVAL:${subject}`,
+      kind: "APPROVAL",
+      side: "BUYER",
+      subject,
+      state: needsEvidence ? "WAITING" : "BLOCKING",
+    })),
+  ];
+  if (needsEvidence) milestone.status = "WAITING_EVIDENCE";
+  else if (terms.approvalRoles.length) milestone.status = "WAITING_APPROVAL";
 }
 
 export function milestoneRow(milestone: MilestoneRecord): Milestone {

@@ -34,7 +34,7 @@ import { MilestoneActionsService } from "./executions/milestone-actions.service"
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
   ],
-  exports: [Repository],
+  exports: [Repository, ExecutionsService],
 })
 export class ExecutionModule {}
 

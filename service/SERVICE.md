@@ -32,8 +32,8 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 | `executions/executions.controller.ts` | Đọc người gọi từ JWT, kiểm quyền và nhận yêu cầu danh sách hoặc chi tiết |
 | `executions/executions.service.ts` | Kiểm phạm vi hợp đồng, tìm kiếm, phân trang và đọc các mốc của hợp đồng |
 | `executions/milestone-action.dto.ts` | DTO chứng từ, hóa đơn và phê duyệt dùng chung với mock |
-| `executions/milestone-actions.controller.ts` | Nhận chứng từ và phê duyệt, kiểm quyền route bằng JWT |
-| `executions/milestone-actions.service.ts` | Kiểm bên nộp, vai trò duyệt, hóa đơn và ghi sự kiện mốc cùng audit và outbox |
+| `executions/milestone-actions.controller.ts` | Đọc chứng từ, lịch sử, tranh chấp và nhận các thao tác trên mốc theo quyền JWT |
+| `executions/milestone-actions.service.ts` | Kiểm bên nộp, vai trò duyệt, hóa đơn, tranh chấp và ghi sự kiện mốc cùng audit và outbox |
 | `mock/mock-app.ts` | Module demo riêng, nạp dữ liệu vào kho file tạm và lắng nghe trên loopback |
 | `mock/mock-auth.controller.ts` | Tài khoản mẫu, đăng nhập, làm mới phiên và đăng xuất demo |
 | `mock/mock-workflow.controller.ts` | Mô phỏng chứng từ, hóa đơn, phê duyệt, từ chối, tranh chấp và ngoại lệ |
@@ -71,6 +71,9 @@ sequenceDiagram
   S->>D: Ghi sự kiện, trạng thái mốc, audit và outbox trong cùng giao dịch
   S-->>W: 201 kèm mã sự kiện và trạng thái mốc
   S->>R: Relay phát evidence.submitted hoặc approval.recorded
+  W->>S: Mở hoặc xử lý tranh chấp mốc
+  S->>D: Ghi sự kiện, điều kiện chặn và audit trong cùng giao dịch
+  S->>R: Relay phát dispute.opened hoặc dispute.resolved
 ```
 
 ## Dữ liệu sở hữu
@@ -104,18 +107,33 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `GET /executions` (đã triển khai) | `contracts:read` và đúng bên, thành viên hoặc kiểm soát viên của tổ chức | 400 `INVALID_NUMBER:limit`, 401 `AUTHENTICATION_REQUIRED`, 403 `PERMISSION_DENIED` |
 | `GET /executions/{contractId}` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
 | `GET /milestones/{id}` (đã triển khai) | `contracts:read` và trong phạm vi | 404 `MILESTONE_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` |
+| `GET /milestones/{id}/payment-eligibility` (đã triển khai) | `payments:transfer`, bên mua và trong phạm vi | 403 `BUYER_ONLY`, `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
+| `GET /milestones/{id}/evidence`, `GET /milestones/{id}/history` (đã triển khai) | `contracts:read` và trong phạm vi | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
+| `GET /milestones/{id}/disputes` (đã triển khai) | `disputes:read` và trong phạm vi | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
 | `POST /milestones/{id}/evidence` (đã triển khai) | bên có thẩm quyền, trong phạm vi hợp đồng | 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, `MILESTONE_LOCKED`, 422 `INVOICE_INVALID`, `INVOICE_AMOUNT_MISMATCH` |
 | `POST /milestones/{id}/approvals` (đã triển khai) | vai trò bắt buộc của bên mua, trong phạm vi hợp đồng | 409 `ALREADY_APPROVED_BY_ROLE`, `MILESTONE_NOT_READY`, 403 `ROLE_NOT_REQUIRED` |
-| `POST /milestones/{id}/rejections` | vai trò duyệt | 409, 403 theo vai trò |
-| `POST /milestones/{id}/disputes, POST /disputes/{id}/resolution` | theo bên | 409 `DISPUTE_ALREADY_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
+| `POST /milestones/{id}/rejections` (đã triển khai) | vai trò duyệt bên mua | 409 `ALREADY_VOTED`, 403 `ROLE_NOT_REQUIRED` |
+| `POST /milestones/{id}/disputes`, `POST /disputes/{id}/resolution` (đã triển khai) | mở theo bên, xử lý do chủ hợp đồng hoặc pháp chế bên mua | 409 `DISPUTE_ALREADY_OPEN`, `DISPUTE_NOT_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
 | `POST /milestones/{id}/exceptions, POST /exceptions/{id}/decision` | chủ hợp đồng, kiểm soát viên | 400 `EVENT_NOT_VOIDABLE`, 409 `SELF_APPROVAL_FORBIDDEN` |
 | `GET /tasks` (đã triển khai) | `tasks:read` và trong phạm vi hợp đồng | 400 `INVALID_NUMBER:limit` |
 
 Các endpoint chưa đánh dấu triển khai là bản nháp theo `docs/PHAN_TICH_THIET_KE.md` §6. Nhập gói
 dùng schema v1 và kiểm dấu băm SHA-256 theo định dạng. TV3 xác minh bản văn bản gốc và phát sự kiện.
 Số tiền trong gói và hóa đơn demo dùng chuỗi đồng nguyên chuẩn theo `money-vnd.v1.json`.
-TV5 và TV4 chốt gói dữ kiện đánh giá và hợp đồng khóa, mở khóa mốc cho S4. Mốc mới nhập ở
-`PENDING_EVALUATION` để chờ phần chấm của decision.
+TV5 và TV4 chốt gói dữ kiện đánh giá và hợp đồng khóa, mở khóa mốc cho S4. Mốc mới nhập
+lấy điều kiện chứng từ và vai trò duyệt từ gói đã ký, sau khi đủ điều kiện thì ở
+`PENDING_EVALUATION` để chờ phần chấm của decision. API hiển thị cùng điều kiện cho các gói v1
+đã nhập trước đây còn trống điều kiện. Loại chứng từ chưa có trong bảng thẩm quyền trở thành
+điều kiện cần rà soát dữ liệu.
+
+Kiểm tra điều kiện chi đọc trạng thái đã lưu. Theo nghiệp vụ CodeCash §3 và §9, cả RELEASE
+(`ELIGIBLE_FOR_PAYMENT`) lẫn PENALTY (`PAID_WITH_PENALTY`) đều có thể lập lệnh nếu hợp đồng
+còn hiệu lực và không có điều kiện chặn nghiệp vụ. Payment cần tiếp tục khoá mốc và đối chiếu quyết
+định trong S4. API chỉ trả mã mốc, mã hợp đồng, trạng thái và cờ `eligible`.
+
+Tranh chấp (BR-B09) dùng sự kiện mở và xử lý tham chiếu cùng mã. Yêu cầu bổ sung ghi vào lịch sử
+và giữ mốc ở trạng thái tạm giữ. Giải quyết gỡ điều kiện tranh chấp và đưa mốc về điều kiện còn
+thiếu hoặc chờ chấm. Từ chối (BR-B05) ghi lý do và giữ điều kiện chặn để decision xử lý.
 
 Hai API ghi dùng các điều kiện theo bên và vai trò đã lưu trên mốc. Khi đủ chứng từ, điều kiện
 phê duyệt đang chờ được mở và mốc chuyển `WAITING_APPROVAL`. Khi đã ghi đủ phê duyệt theo yêu cầu,
@@ -238,8 +256,8 @@ Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã
   `domain/actions/evidence.ts`, `approvals.ts` và `shared.ts`. Chứng từ nộp theo từng loại
   trên mốc. Hóa đơn đối chiếu số đồng nguyên và danh tính bên bán từ gói đã ký nếu có.
   CodeCash kiểm tệp và chạy engine sau thao tác (§6.1, §9.4). Phần nhận bản ghi thực hiện trước,
-  chờ TV3 xác minh tệp và TV5 chấm luật. Mốc mới nhập chưa có điều kiện do decision cung cấp
-  tiếp tục ở `PENDING_EVALUATION`.
+  chờ TV3 xác minh tệp và TV5 chấm luật. Điều kiện ban đầu lấy từ mốc trong gói đã ký và bảng
+  thẩm quyền theo §2.1. Execution không tự sinh kết quả RELEASE hay PENALTY.
 
 ## Cải tiến so với CodeCash
 

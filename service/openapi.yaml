@@ -152,9 +152,80 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}/payment-eligibility:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: getPaymentEligibility
+      x-permission: payments:transfer
+      summary: Kiểm tra điều kiện chi đã lưu của mốc
+      description: >-
+        Chỉ bên mua trong phạm vi hợp đồng được đọc. Trả eligible=true khi hợp đồng ACTIVE,
+        mốc đã được đánh giá RELEASE hoặc PENALTY và không có điều kiện chặn ngoài lập lệnh chi.
+        Đây là kết quả đọc hiện tại, bước khoá mốc và đối chiếu quyết định vẫn thuộc saga S4.
+      responses:
+        "200":
+          description: Trạng thái và cờ đủ điều kiện chi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [milestoneId, contractId, status, eligible]
+                        properties:
+                          milestoneId: { type: string }
+                          contractId: { type: string }
+                          status: { type: string }
+                          eligible: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+  /milestones/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: listMilestoneHistory
+      x-permission: contracts:read
+      summary: Đọc sự kiện đã lưu của mốc theo thứ tự mới nhất
+      responses:
+        "200":
+          description: Danh sách sự kiện
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: array
+                        items:
+                          { $ref: "#/components/schemas/MilestoneHistoryEntry" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
   /milestones/{id}/evidence:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: listMilestoneEvidence
+      x-permission: contracts:read
+      summary: Đọc thông tin chứng từ đã lưu của mốc
+      responses:
+        "200":
+          description: Danh sách thông tin chứng từ, gồm mã băm và dữ liệu hóa đơn nếu có
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/EvidenceRecord" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
     post:
       operationId: submitEvidence
       x-mock-available: true
@@ -226,13 +297,32 @@ paths:
                 - $ref: "#/components/schemas/Note"
                 - required: [note]
       responses:
-        "201": { $ref: "#/components/responses/Created" }
+        "201": { $ref: "#/components/responses/MilestoneActionCreated" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
         "403": { $ref: "#/components/responses/RoleNotRequired" }
         "404": { $ref: "#/components/responses/MilestoneNotFound" }
         "409": { $ref: "#/components/responses/VoteConflict" }
   /milestones/{id}/disputes:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: listMilestoneDisputes
+      x-permission: disputes:read
+      summary: Đọc trạng thái và nội dung các tranh chấp của mốc
+      responses:
+        "200":
+          description: Danh sách tranh chấp
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: array
+                        items: { $ref: "#/components/schemas/MilestoneDispute" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
     post:
       operationId: openDispute
       x-mock-available: true
@@ -247,7 +337,8 @@ paths:
                 - $ref: "#/components/schemas/Note"
                 - required: [note]
       responses:
-        "201": { $ref: "#/components/responses/Created" }
+        "201": { $ref: "#/components/responses/MilestoneActionCreated" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
         "403":
           description: Người gọi không có quyền mở tranh chấp (`CANNOT_OPEN_DISPUTE`).
           content:
@@ -283,7 +374,13 @@ paths:
                 option: { enum: [RESOLVE, REQUEST_INFO] }
                 note: { type: string, minLength: 1 }
       responses:
-        "200": { $ref: "#/components/responses/Recorded" }
+        "200": { $ref: "#/components/responses/MilestoneActionCreated" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "404":
+          description: Không tìm thấy tranh chấp (`DISPUTE_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "403":
           description: Giải quyết tranh chấp dành cho bên mua có thẩm quyền (`CANNOT_RESOLVE_DISPUTE`, BR-B09).
           content:
@@ -546,6 +643,15 @@ components:
         startDate: { type: string, format: date }
         endDate: { type: string, format: date }
         lifecycle: { enum: [ACTIVE, CLOSED] }
+        binding:
+          type: object
+          description: Dấu vết gói đã ký, có trên chi tiết của hợp đồng nhập từ gói v1.
+          required: [ruleSetId, ruleSetVersion, documentSha256, sealedAt]
+          properties:
+            ruleSetId: { type: string }
+            ruleSetVersion: { type: string }
+            documentSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+            sealedAt: { type: string, format: date-time }
     PageInfo:
       type: object
       required: [total, page, limit, totalPages]
@@ -563,6 +669,54 @@ components:
             items:
               type: array
               items: { $ref: "#/components/schemas/Execution" }
+    MilestoneHistoryEntry:
+      type: object
+      required: [id, kind, at]
+      properties:
+        id: { type: string }
+        kind:
+          {
+            enum:
+              [
+                EVIDENCE,
+                APPROVAL,
+                REJECTION,
+                DISPUTE_OPENED,
+                DISPUTE_RESOLVED,
+                REQUEST_INFO,
+              ],
+          }
+        at: { type: string, format: date-time }
+        note: { type: string }
+    EvidenceRecord:
+      type: object
+      required:
+        [id, eventType, fileName, sha256, submittedAt, verificationStatus]
+      properties:
+        id: { type: string }
+        eventType: { type: string }
+        fileName: { type: string }
+        sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        submittedAt: { type: string, format: date-time }
+        verificationStatus: { enum: [UNVERIFIED] }
+        invoice: { $ref: "#/components/schemas/Invoice" }
+    MilestoneDispute:
+      type: object
+      required: [id, note, openedAt, status, history]
+      properties:
+        id: { type: string }
+        note: { type: string }
+        openedAt: { type: string, format: date-time }
+        status: { enum: [OPEN, RESOLVED] }
+        history:
+          type: array
+          items:
+            type: object
+            required: [kind, note, at]
+            properties:
+              kind: { enum: [DISPUTE_RESOLVED, REQUEST_INFO] }
+              note: { type: string }
+              at: { type: string, format: date-time }
     Milestone:
       type: object
       required:

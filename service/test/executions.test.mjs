@@ -394,7 +394,18 @@ test("allows an administrator to import a valid package and refuses invalid or r
   ).json();
   assert.equal(data.milestones.length, 1);
   assert.equal(data.milestones[0].plannedVnd, "900000000000000001");
-  assert.equal(data.milestones[0].status, "PENDING_EVALUATION");
+  assert.equal(data.milestones[0].status, "WAITING_EVIDENCE");
+  assert.deepEqual(
+    data.milestones[0].pending.map(({ kind, state, side }) => [
+      kind,
+      state,
+      side,
+    ]),
+    [
+      ["EVIDENCE", "BLOCKING", "SUPPLIER"],
+      ["APPROVAL", "WAITING", "BUYER"],
+    ],
+  );
   assert.equal(Object.hasOwn(data.contract, "snapshot"), false);
 });
 
@@ -595,4 +606,118 @@ test("blocks writes to a milestone after payment was requested", async () => {
   );
   assert.equal(response.status, 409);
   assert.equal((await response.json()).code, "MILESTONE_LOCKED");
+});
+
+test("reports payment eligibility for the buyer's finance approver only", async () => {
+  const finance = { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" };
+  const eligible = await get("/milestones/MS0415/payment-eligibility", finance);
+  assert.equal(eligible.status, 200);
+  assert.deepEqual((await eligible.json()).data, {
+    milestoneId: "MS0415",
+    contractId: "CT0104",
+    status: "ELIGIBLE_FOR_PAYMENT",
+    eligible: true,
+  });
+  const blocked = await get("/milestones/MS0412/payment-eligibility", finance);
+  assert.equal(blocked.status, 200);
+  assert.equal((await blocked.json()).data.eligible, false);
+  assert.equal(
+    (await get("/milestones/MS0415/payment-eligibility", supplier)).status,
+    403,
+  );
+  assert.equal(
+    (
+      await get("/milestones/MS0415/payment-eligibility", {
+        ...finance,
+        organizationId: "B999",
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await get("/milestones/missing/payment-eligibility", finance)).status,
+    404,
+  );
+});
+
+test("records dispute, blocks payment, and only lets the buyer resolve it", async () => {
+  const milestone = "/milestones/MS0414";
+  const post = (path, actor, body) =>
+    get(path, actor, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const created = await post(`${milestone}/disputes`, supplier, {
+    note: "Missing warranty terms",
+  });
+  assert.equal(created.status, 201);
+  const { id, status } = (await created.json()).data;
+  assert.equal(status, "ON_HOLD");
+  const duplicate = await post(`${milestone}/disputes`, buyer, {
+    note: "Same issue",
+  });
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json()).code, "DISPUTE_ALREADY_OPEN");
+  const resolve = `/disputes/${id}/resolution`;
+  assert.equal(
+    (await post(resolve, supplier, { option: "RESOLVE", note: "Closed" }))
+      .status,
+    403,
+  );
+  assert.equal(
+    (
+      await post(resolve, buyer, {
+        option: "REQUEST_INFO",
+        note: "Send the signed terms",
+      })
+    ).status,
+    200,
+  );
+  const openList = (await (await get(`${milestone}/disputes`, buyer)).json())
+    .data;
+  assert.equal(openList[0].status, "OPEN");
+  assert.equal(openList[0].history[0].kind, "REQUEST_INFO");
+  const resolved = await post(resolve, buyer, {
+    option: "RESOLVE",
+    note: "Terms confirmed",
+  });
+  assert.equal(resolved.status, 200);
+  assert.equal((await resolved.json()).data.status, "WAITING_EVIDENCE");
+  const finalList = (
+    await (await get(`${milestone}/disputes`, supplier)).json()
+  ).data;
+  assert.equal(finalList[0].status, "RESOLVED");
+  assert.equal(finalList[0].history.length, 2);
+  const history = (await (await get(`${milestone}/history`, supplier)).json())
+    .data;
+  assert.equal(history[0].kind, "DISPUTE_RESOLVED");
+  assert.equal(
+    (await post(resolve, buyer, { option: "RESOLVE", note: "Again" })).status,
+    409,
+  );
+});
+
+test("records evidence metadata for the same contract members who can read the milestone", async () => {
+  const milestone = "/milestones/MS0414";
+  const receipt = await get(`${milestone}/evidence`, supplier, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      eventType: "WARRANTY_COMPLETED",
+      fileName: "completion.pdf",
+      sha256: "e".repeat(64),
+    }),
+  });
+  assert.equal(receipt.status, 201);
+  const response = await get(`${milestone}/evidence`, buyer);
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data[0].fileName, "completion.pdf");
+  assert.equal(data[0].verificationStatus, "UNVERIFIED");
+  assert.equal(
+    (await get(`${milestone}/evidence`, { ...buyer, organizationId: "B999" }))
+      .status,
+    403,
+  );
 });

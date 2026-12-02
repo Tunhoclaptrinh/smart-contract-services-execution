@@ -91,6 +91,12 @@ export class ExecutionsController {
     return this.executions.getMilestone(actor, id);
   }
 
+  @Get("milestones/:id/payment-eligibility")
+  @RequirePermission("payments:transfer")
+  getPaymentEligibility(@CurrentUser() actor: Actor, @Param("id") id: string) {
+    return this.executions.getPaymentEligibility(actor, id);
+  }
+
   @Get("tasks")
   @RequirePermission("tasks:read")
   listTasks(
