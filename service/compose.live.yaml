@@ -1,0 +1,9 @@
+# Apply after the parent repository's compose.yaml in a separate Compose project.
+services:
+  identity:
+    environment:
+      DEMO_LOGIN: "false"
+      SEED_PASSWORD: ""
+  execution:
+    environment:
+      EXECUTION_DEMO_DATA: "false"

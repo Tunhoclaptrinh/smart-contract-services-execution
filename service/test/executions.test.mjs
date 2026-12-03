@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +14,8 @@ import {
 import { executionOptions } from "../dist/execution.module.js";
 import { ContractImportsService } from "../dist/executions/contract-imports.service.js";
 import { seedDemoContracts } from "../dist/executions/demo.js";
+import { seedDemoExceptions } from "../dist/executions/demo-exceptions.js";
+import { seedDataPack } from "../dist/executions/seed-datapack.js";
 
 let app;
 let dataDir;
@@ -409,6 +412,77 @@ test("allows an administrator to import a valid package and refuses invalid or r
   assert.equal(Object.hasOwn(data.contract, "snapshot"), false);
 });
 
+test("reads signed member duties and their milestone scopes within the contract", async () => {
+  const admin = { id: "u-admin", organizationId: "OPS", role: "SYSTEM_ADMIN" };
+  const finance = { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" };
+  const pkg = signedPackage("APP-MEMBERS-1");
+  const members = [
+    { userId: buyer.id, side: "BUYER", duty: "EXECUTOR", milestones: [1] },
+    { userId: buyer.id, side: "BUYER", duty: "APPROVER", milestones: [2] },
+    { userId: finance.id, side: "BUYER", duty: "REPRESENTATIVE" },
+    { userId: supplier.id, side: "SUPPLIER", duty: "REPRESENTATIVE" },
+  ];
+  pkg.members = members;
+  pkg.contract.valueVnd = "100";
+  const [milestone] = pkg.milestones;
+  pkg.milestones = [
+    { ...milestone, percent: "75", plannedVnd: "75" },
+    { ...milestone, sequence: 2, percent: "25", plannedVnd: "25" },
+  ];
+  const imported = await get("/contract-imports", admin, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(pkg),
+  });
+  assert.equal(imported.status, 201, await imported.text());
+
+  const path = `/executions/${pkg.contract.id}/members`;
+  const response = await get(path, finance, {
+    headers: { "x-request-id": "tv5-members" },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    success: true,
+    data: {
+      contractId: pkg.contract.id,
+      members: members.map((member) => ({ milestones: null, ...member })),
+    },
+    requestId: "tv5-members",
+  });
+
+  for (const [url, actor, status, code] of [
+    [path, undefined, 401, "AUTHENTICATION_REQUIRED"],
+    [path, admin, 403, "PERMISSION_DENIED"],
+    [path, { ...finance, id: "u-unassigned" }, 403, "CONTRACT_ACCESS_DENIED"],
+    [
+      path,
+      { ...finance, organizationId: "B999" },
+      403,
+      "CONTRACT_ACCESS_DENIED",
+    ],
+    ["/executions/missing/members", finance, 404, "CONTRACT_NOT_FOUND"],
+  ]) {
+    const denied = await get(url, actor);
+    assert.equal(denied.status, status);
+    assert.equal((await denied.json()).code, code);
+  }
+});
+
+test("returns unknown duties and scopes for demo members without a signed package", async () => {
+  const response = await get("/executions/CT0103/members", buyer);
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data.contractId, "CT0103");
+  assert.deepEqual(
+    data.members.map(({ userId }) => userId),
+    ["u-owner", "u-legal", "u-finance", "u-secondary", "u-supplier"],
+  );
+  for (const member of data.members) {
+    assert.equal(member.duty, null);
+    assert.equal(member.milestones, null);
+  }
+});
+
 test("deduplicates activated contracts by package identity and parks an invalid event", async () => {
   const bus = new MemoryBus();
   await app.get(ContractImportsService).subscribe(bus);
@@ -719,5 +793,311 @@ test("records evidence metadata for the same contract members who can read the m
     (await get(`${milestone}/evidence`, { ...buyer, organizationId: "B999" }))
       .status,
     403,
+  );
+});
+
+test("seeds and replays Data Pack history on legacy API ids without overwriting live state", async () => {
+  const id = "CT-DATAPACK-TEST";
+  const sourceMilestone = "MS-DATAPACK-TEST";
+  const legacy = signedPackage(id);
+  legacy.contract.valueVnd = legacy.milestones[0].plannedVnd = "2500000";
+  legacy.document.id = `CTR-${id}`;
+  legacy.document.sha256 = createHash("sha256").update(id).digest("hex");
+  await app.get(ContractImportsService).importContract(legacy);
+
+  const row = { data_is_synthetic: "TRUE", contract_id: id };
+  const event = {
+    ...row,
+    milestone_id: sourceMilestone,
+    actor_party_id: "S015",
+    actor_party_type: "SUPPLIER",
+    actor_role: "SUPPLIER",
+    event_source: "PORTAL",
+    event_note: "Historical test event",
+  };
+  const pack = {
+    parties: {
+      B010: { party_id: "B010", party_name: "Test buyer" },
+      S015: { party_id: "S015", party_name: "Test supplier" },
+    },
+    contracts: {
+      [id]: {
+        ...row,
+        buyer_id: "B010",
+        supplier_id: "S015",
+        signing_date: "2026-08-28",
+        contract_type: "GOODS",
+        contract_title: "Synthetic signed contract",
+        contract_value_vnd_mn: "2.50",
+        start_date: "2026-09-01",
+        end_date: "2027-02-01",
+      },
+    },
+    milestones: {
+      [sourceMilestone]: {
+        ...row,
+        milestone_id: sourceMilestone,
+        milestone_sequence: "1",
+        milestone_type: "DELIVERY",
+        milestone_name: "Historical delivery",
+        planned_payment_vnd_mn: "2.50",
+        due_date: "2026-10-01",
+        required_event_types: "DELIVERY",
+        required_approval_roles: "CONTRACT_OWNER",
+      },
+    },
+    events: [
+      {
+        ...event,
+        event_id: "EV-DATAPACK-EVIDENCE",
+        event_type: "DELIVERY",
+        event_status: "CONFIRMED",
+        document_id: "DN-DATAPACK-TEST",
+        event_timestamp: "2026-09-10T09:50:00",
+        contract_event_sequence: "1",
+      },
+      {
+        ...event,
+        event_id: "EV-DATAPACK-DISPUTE",
+        event_type: "DISPUTE_OPENED",
+        event_status: "OPEN",
+        event_timestamp: "2026-09-11T10:00:00",
+        contract_event_sequence: "2",
+      },
+    ],
+    evaluations: {
+      [sourceMilestone]: {
+        status: "ON_HOLD",
+        decision: "HOLD",
+        reason_code: "OPEN_DISPUTE",
+        evidence: ["EV-DATAPACK-EVIDENCE", "EV-DATAPACK-DISPUTE"],
+        missing: [],
+        unauthorized: [],
+        open_dispute_ids: ["EV-DATAPACK-DISPUTE"],
+        valid_rejection_count: 0,
+        valid_approval_count: 0,
+        quorum: 1,
+      },
+    },
+  };
+  const repo = app.get(Repository);
+  assert.deepEqual(await seedDataPack(repo, pack), {
+    contracts: 1,
+    milestones: 1,
+    events: 2,
+  });
+  const path = `/milestones/${id}:1`;
+  assert.equal((await (await get(path, buyer)).json()).data.status, "ON_HOLD");
+  const history = (await (await get(`${path}/history`, supplier)).json()).data;
+  assert.deepEqual(
+    history.map(({ kind }) => kind),
+    ["DISPUTE_OPENED", "EVIDENCE"],
+  );
+  assert.equal(history[1].documentId, "DN-DATAPACK-TEST");
+  assert.equal(history[1].at, "2026-09-10T02:50:00.000Z");
+  assert.deepEqual(
+    (await (await get(`${path}/evidence`, supplier)).json()).data,
+    [],
+  );
+  const resolved = await get(
+    "/disputes/EV-DATAPACK-DISPUTE/resolution",
+    buyer,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        option: "RESOLVE",
+        note: "Reviewed historical dispute",
+      }),
+    },
+  );
+  assert.equal(resolved.status, 200);
+  assert.deepEqual(await seedDataPack(repo, pack), {
+    contracts: 0,
+    milestones: 0,
+    events: 0,
+  });
+  const disputes = (await (await get(`${path}/disputes`, buyer)).json()).data;
+  assert.equal(disputes[0].status, "RESOLVED");
+  assert.equal(
+    (await (await get(path, buyer)).json()).data.status,
+    "WAITING_APPROVAL",
+  );
+});
+
+test("enforces two-person exception decisions and keeps the original evidence in history", async () => {
+  await seedDemoExceptions(app.get(Repository));
+  const controller = {
+    id: "u-controller",
+    organizationId: buyer.organizationId,
+    role: "ADMIN_AUDITOR",
+  };
+  const otherController = {
+    ...controller,
+    id: "u-other-controller",
+    organizationId: supplier.organizationId,
+  };
+  const milestoneId = "TV4-EXCEPTION-DEMO:1";
+  const milestone = "/milestones/" + encodeURIComponent(milestoneId);
+  const path = milestone + "/exceptions";
+  const eventId = milestoneId + ":DELIVERY";
+  const post = (url, actor, body) =>
+    get(url, actor, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const read = async (url, actor) => {
+    const response = await get(url, actor);
+    assert.equal(response.status, 200);
+    return (await response.json()).data;
+  };
+  const assertProblem = async (response, status, code) => {
+    assert.equal(response.status, status);
+    assert.equal((await response.json()).code, code);
+  };
+
+  const original = await read(path, buyer);
+  assert.equal(original.canPropose, true);
+  assert.equal(original.candidates[0].id, eventId);
+  await assertProblem(await get(path, supplier), 403, "PERMISSION_DENIED");
+  await assertProblem(
+    await post(path, buyer, {
+      eventId: "TV4-EXCEPTION-DEMO:2:DELIVERY",
+      reason: "Other milestone",
+    }),
+    400,
+    "EVENT_NOT_VOIDABLE",
+  );
+  const proposed = await post(path, buyer, { eventId, reason: "Wrong party" });
+  assert.equal(proposed.status, 201);
+  const proposal = (await proposed.json()).data;
+  const inbox = await read("/tasks", controller);
+  assert.ok(
+    inbox.items.some(
+      (row) =>
+        row.kind === "DECIDE_EXCEPTION" &&
+        row.id === `decide:${proposal.id}` &&
+        row.group === "MINE" &&
+        row.milestoneId === milestoneId,
+    ),
+  );
+  for (const actor of [
+    buyer,
+    supplier,
+    otherController,
+    { ...controller, id: buyer.id },
+  ]) {
+    assert.ok(
+      (await read("/tasks", actor)).items.every(
+        (row) => row.kind !== "DECIDE_EXCEPTION",
+      ),
+    );
+  }
+  await assertProblem(
+    await post(path, buyer, { eventId, reason: "Duplicate" }),
+    409,
+    "EXCEPTION_ALREADY_OPEN",
+  );
+
+  const decisionPath = `/exceptions/${proposal.id}/decision`;
+  await assertProblem(
+    await post(decisionPath, buyer, { approve: true }),
+    403,
+    "PERMISSION_DENIED",
+  );
+  await assertProblem(
+    await post(decisionPath, otherController, { approve: true }),
+    403,
+    "BUYER_ONLY",
+  );
+  await assertProblem(
+    await post(
+      decisionPath,
+      { ...controller, id: buyer.id },
+      { approve: true },
+    ),
+    409,
+    "SELF_APPROVAL_FORBIDDEN",
+  );
+  const denied = await post(decisionPath, controller, {
+    approve: false,
+    note: "Needs review",
+  });
+  assert.equal(denied.status, 200);
+  assert.equal((await denied.json()).data.status, "REJECTED");
+  assert.ok(
+    (await read("/tasks", controller)).items.every(
+      (row) => row.kind !== "DECIDE_EXCEPTION",
+    ),
+  );
+  assert.equal((await read(milestone, buyer)).status, "ON_HOLD");
+  assert.equal((await read(path, buyer)).candidates[0].id, eventId);
+
+  const retry = await post(path, buyer, { eventId, reason: "Reviewed" });
+  const retryId = (await retry.json()).data.id;
+  const results = await Promise.all([
+    post(`/exceptions/${retryId}/decision`, controller, { approve: true }),
+    post(`/exceptions/${retryId}/decision`, controller, { approve: true }),
+  ]);
+  assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+  assert.ok(
+    (await read("/tasks", controller)).items.every(
+      (row) => row.kind !== "DECIDE_EXCEPTION",
+    ),
+  );
+  const workspace = await read(path, controller);
+  assert.equal(
+    workspace.requests.find(({ id }) => id === retryId).status,
+    "APPROVED",
+  );
+  assert.deepEqual(workspace.candidates, []);
+  const finalMilestone = await read(milestone, buyer);
+  assert.equal(finalMilestone.status, "WAITING_EVIDENCE");
+  assert.ok(
+    finalMilestone.pending.some(
+      ({ kind, state }) => kind === "EVIDENCE" && state === "BLOCKING",
+    ),
+  );
+  assert.ok(
+    (await read(milestone + "/history", buyer)).some(
+      ({ id }) => id === eventId,
+    ),
+  );
+  await assertProblem(
+    await post(path, buyer, { eventId, reason: "Already void" }),
+    400,
+    "EVENT_NOT_VOIDABLE",
+  );
+
+  const second = "/milestones/" + encodeURIComponent("TV4-EXCEPTION-DEMO:2");
+  const replacement = await post(second + "/evidence", supplier, {
+    eventType: "DELIVERY",
+    fileName: "delivery.pdf",
+    sha256: "4".repeat(64),
+  });
+  assert.equal(replacement.status, 201);
+  assert.equal((await read(second, buyer)).status, "ON_HOLD");
+  const secondWorkspace = await read(second + "/exceptions", buyer);
+  const secondProposal = await post(second + "/exceptions", buyer, {
+    eventId: secondWorkspace.candidates[0].id,
+    reason: "Valid replacement already submitted",
+  });
+  assert.equal(secondProposal.status, 201);
+  const secondId = (await secondProposal.json()).data.id;
+  assert.equal(
+    (
+      await post(`/exceptions/${secondId}/decision`, controller, {
+        approve: true,
+      })
+    ).status,
+    200,
+  );
+  const afterReplacement = await read(second, buyer);
+  assert.equal(afterReplacement.status, "PENDING_EVALUATION");
+  assert.ok(
+    afterReplacement.pending.some(
+      ({ kind, state }) => kind === "EVIDENCE" && state === "DONE",
+    ),
   );
 });

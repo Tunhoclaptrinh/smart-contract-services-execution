@@ -1,4 +1,4 @@
-import type { Actor } from "@sc/nest-common";
+import type { Actor, RecordEntity } from "@sc/nest-common";
 import type { ContractRecord } from "./contracts";
 import type { Milestone, PendingItem } from "./milestones";
 
@@ -8,6 +8,7 @@ type TaskKind =
   | "APPROVE_PAYMENT"
   | "RESOLVE_DISPUTE"
   | "REVIEW_EXCEPTION"
+  | "DECIDE_EXCEPTION"
   | "TRANSFER_PAYMENT"
   | "FOLLOW_UP";
 type TaskGroup = "MINE" | "UPCOMING" | "WAITING";
@@ -67,11 +68,35 @@ function taskRow(
   };
 }
 
+function openProposals(events: RecordEntity[], actorId: string) {
+  const decided = new Set(
+    events
+      .filter((event) => event.kind === "EXCEPTION_DECIDED")
+      .map((event) => event.exceptionId),
+  );
+  const proposals = new Map<string, string[]>();
+  for (const event of events) {
+    if (
+      event.kind !== "EXCEPTION_PROPOSED" ||
+      event.actorId === actorId ||
+      decided.has(event.id) ||
+      typeof event.milestoneId !== "string"
+    )
+      continue;
+    const current = proposals.get(event.milestoneId);
+    if (current) current.push(event.id);
+    else proposals.set(event.milestoneId, [event.id]);
+  }
+  return proposals;
+}
+
 export function taskInbox(
   actor: Actor,
   contracts: ContractRecord[],
   milestones: Milestone[],
+  events: RecordEntity[],
 ) {
+  const proposals = openProposals(events, actor.id);
   const active = new Map(
     contracts
       .filter((contract) => contract.lifecycle === "ACTIVE")
@@ -82,6 +107,19 @@ export function taskInbox(
     const contract = active.get(milestone.contractId);
     if (!contract || ["COMPLETED", "REJECTED"].includes(milestone.status))
       continue;
+    if (
+      actor.role === "ADMIN_AUDITOR" &&
+      actor.organizationId === contract.buyerId &&
+      milestone.status !== "PAYMENT_REQUESTED"
+    ) {
+      for (const proposalId of proposals.get(milestone.id) ?? []) {
+        rows.push({
+          ...taskRow(contract, milestone, "DECIDE_EXCEPTION", "MINE", []),
+          id: `decide:${proposalId}`,
+          dueDate: null,
+        });
+      }
+    }
     const blocking: PendingItem[] = [];
     const mine = new Map<TaskKind, PendingItem[]>();
     for (const item of milestone.pending) {

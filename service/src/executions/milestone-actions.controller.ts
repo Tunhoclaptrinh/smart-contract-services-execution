@@ -17,6 +17,8 @@ import {
   ApprovalInput,
   DisputeResolution,
   EvidenceInput,
+  ExceptionDecisionInput,
+  ExceptionProposalInput,
   RequiredNote,
 } from "./milestone-action.dto";
 import { MilestoneActionsService } from "./milestone-actions.service";
@@ -28,7 +30,9 @@ const validateBody = (
     | typeof EvidenceInput
     | typeof ApprovalInput
     | typeof RequiredNote
-    | typeof DisputeResolution,
+    | typeof DisputeResolution
+    | typeof ExceptionProposalInput
+    | typeof ExceptionDecisionInput,
 ) => ({
   transform: (body: unknown) =>
     validation.transform(body, { type: "body", metatype }),
@@ -97,6 +101,33 @@ export class MilestoneActionsController {
     @Body(validateBody(RequiredNote)) input: RequiredNote,
   ) {
     return this.actions.openDispute(actor, id, input.note);
+  }
+
+  @Get("milestones/:id/exceptions")
+  @RequirePermission("exceptions:read")
+  listExceptions(@CurrentUser() actor: Actor, @Param("id") id: string) {
+    return this.actions.listExceptions(actor, id);
+  }
+
+  @Post("milestones/:id/exceptions")
+  @RequirePermission("exceptions:propose")
+  proposeException(
+    @CurrentUser() actor: Actor,
+    @Param("id") id: string,
+    @Body(validateBody(ExceptionProposalInput)) input: ExceptionProposalInput,
+  ) {
+    return this.actions.proposeException(actor, id, input);
+  }
+
+  @Post("exceptions/:id/decision")
+  @HttpCode(200)
+  @RequirePermission("exceptions:decide")
+  decideException(
+    @CurrentUser() actor: Actor,
+    @Param("id") id: string,
+    @Body(validateBody(ExceptionDecisionInput)) input: ExceptionDecisionInput,
+  ) {
+    return this.actions.decideException(actor, id, input);
   }
 
   @Post("disputes/:id/resolution")

@@ -1,6 +1,7 @@
 import { VND_PATTERN } from "@sc/nest-common";
 import { Type } from "class-transformer";
 import {
+  IsBoolean,
   IsISO8601,
   IsIn,
   IsNotEmpty,
@@ -44,6 +45,16 @@ export class ApprovalInput {
 
 export class RequiredNote {
   @IsString() @Matches(/\S/) @MaxLength(4000) note!: string;
+}
+
+export class ExceptionProposalInput {
+  @IsString() @Matches(/\S/) @MaxLength(255) eventId!: string;
+  @IsString() @Matches(/\S/) @MaxLength(2000) reason!: string;
+}
+
+export class ExceptionDecisionInput {
+  @IsBoolean() approve!: boolean;
+  @IsOptional() @IsString() @MaxLength(2000) note?: string;
 }
 
 export class DisputeResolution extends RequiredNote {

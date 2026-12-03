@@ -24,9 +24,12 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 | `execution.module.ts` | Đăng ký controller, service, guard và cấu hình nạp demo trước khi lắng nghe |
 | `executions/contracts.ts` | Kiểu dữ liệu hợp đồng và các trường trả về web |
 | `executions/demo.ts` | Nạp hai hợp đồng demo đã ký và bảy mốc trong một giao dịch |
+| `executions/demo-exceptions.ts` | Nạp hợp đồng mẫu ngoại lệ khi bật `EXECUTION_EXCEPTION_DEMO` |
 | `executions/demo-milestones.ts` | Trạng thái và điều kiện của bảy mốc từ seed CodeCash |
+| `executions/seed-datapack.ts` | Nạp hợp đồng, trạng thái mốc và sự kiện lịch sử của Data Pack theo một giao dịch |
+| `executions/datapack-event.ts` | Kiểu bản ghi sự kiện lịch sử và collection `events` |
 | `executions/milestones.ts` | Kiểu bản ghi mốc và các trường mốc trả về web |
-| `executions/tasks.ts` | Gom điều kiện của mốc thành việc cần làm theo bên, vai trò và nhóm ưu tiên |
+| `executions/tasks.ts` | Gom điều kiện mốc và đề xuất ngoại lệ đang mở thành việc cần làm theo bên, vai trò và nhóm ưu tiên |
 | `executions/contract-package.dto.ts` | Kiểm hình dạng gói hợp đồng v1 |
 | `executions/contract-imports.service.ts` | Nhận gói qua API quản trị hoặc sự kiện, lưu ảnh chụp và mốc trong một giao dịch |
 | `executions/executions.controller.ts` | Đọc người gọi từ JWT, kiểm quyền và nhận yêu cầu danh sách hoặc chi tiết |
@@ -49,6 +52,7 @@ sequenceDiagram
   participant S as execution
   participant D as Kho dữ liệu execution
   participant R as RabbitMQ
+  participant P as payment
   R->>S: contract.activated từ signing
   S->>S: Kiểm gói v1 và phát hiện gói đã nhập
   S->>D: Lưu ảnh chụp hợp đồng, mốc và audit cùng giao dịch
@@ -74,6 +78,12 @@ sequenceDiagram
   W->>S: Mở hoặc xử lý tranh chấp mốc
   S->>D: Ghi sự kiện, điều kiện chặn và audit trong cùng giao dịch
   S->>R: Relay phát dispute.opened hoặc dispute.resolved
+  W->>S: Đề xuất hoặc xử lý ngoại lệ chứng từ
+  S->>D: Ghi đề xuất hoặc quyết định và audit cùng giao dịch
+  D-->>S: Cập nhật điều kiện còn thiếu khi vô hiệu được duyệt
+  P->>S: GET /api/v1/milestones/{id}/payment-eligibility (JWT người gọi)
+  S->>D: Đọc trạng thái, điều kiện mốc và phạm vi hợp đồng
+  S-->>P: Kết quả eligible hoặc lỗi có mã
 ```
 
 ## Dữ liệu sở hữu
@@ -85,10 +95,10 @@ Chỉ service này ghi các bảng (collection) dưới đây; service khác h�
 | parties | Bản sao chỉ đọc của các bên (mã theo identity) | chưa |
 | contracts | Dữ liệu danh sách, thành viên và ảnh chụp gói v1 được nhập | có, chỉ đọc |
 | milestones | Mốc của hợp đồng, hạn, số tiền bằng đồng, trạng thái đã lưu và điều kiện `pending` dùng trong API chi tiết | có, chỉ đọc |
-| events | Chứng từ, hóa đơn hoặc phê duyệt đã ghi cho mốc, kèm người gửi | có, chỉ đọc và chưa cấp quyền CRUD |
+| events | Chứng từ, hóa đơn, phê duyệt, tranh chấp, ngoại lệ và sự kiện lịch sử Data Pack. Dữ liệu Data Pack giữ loại, trạng thái, mã tài liệu, vai trò và mã tham chiếu của nguồn | có, chỉ đọc và chưa cấp quyền CRUD |
 | status-history | Lịch sử trạng thái mốc | chưa |
 | amendments | Phụ lục | chưa |
-| exceptions | Ngoại lệ | chưa |
+| exceptions | Hồ sơ suy ra từ bản ghi đề xuất và quyết định trong `events` | dùng `events` |
 | notes | Ghi chú | chưa |
 
 Bản dự kiến theo `docs/PHAN_TICH_THIET_KE.md` §3; chủ service sửa khi chốt.
@@ -106,6 +116,7 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `POST /contract-imports` (đã triển khai) | `contract-imports:create` của `SYSTEM_ADMIN`, signing gửi bằng sự kiện | 403 `PERMISSION_DENIED`, 409 `ALREADY_IMPORTED`, 422 `PACKAGE_INVALID` |
 | `GET /executions` (đã triển khai) | `contracts:read` và đúng bên, thành viên hoặc kiểm soát viên của tổ chức | 400 `INVALID_NUMBER:limit`, 401 `AUTHENTICATION_REQUIRED`, 403 `PERMISSION_DENIED` |
 | `GET /executions/{contractId}` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
+| `GET /executions/{contractId}/members` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
 | `GET /milestones/{id}` (đã triển khai) | `contracts:read` và trong phạm vi | 404 `MILESTONE_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` |
 | `GET /milestones/{id}/payment-eligibility` (đã triển khai) | `payments:transfer`, bên mua và trong phạm vi | 403 `BUYER_ONLY`, `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
 | `GET /milestones/{id}/evidence`, `GET /milestones/{id}/history` (đã triển khai) | `contracts:read` và trong phạm vi | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
@@ -114,7 +125,9 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `POST /milestones/{id}/approvals` (đã triển khai) | vai trò bắt buộc của bên mua, trong phạm vi hợp đồng | 409 `ALREADY_APPROVED_BY_ROLE`, `MILESTONE_NOT_READY`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/rejections` (đã triển khai) | vai trò duyệt bên mua | 409 `ALREADY_VOTED`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/disputes`, `POST /disputes/{id}/resolution` (đã triển khai) | mở theo bên, xử lý do chủ hợp đồng hoặc pháp chế bên mua | 409 `DISPUTE_ALREADY_OPEN`, `DISPUTE_NOT_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
-| `POST /milestones/{id}/exceptions, POST /exceptions/{id}/decision` | chủ hợp đồng, kiểm soát viên | 400 `EVENT_NOT_VOIDABLE`, 409 `SELF_APPROVAL_FORBIDDEN` |
+| `GET /milestones/{id}/exceptions` (đã triển khai) | `exceptions:read` và trong phạm vi hợp đồng | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
+| `POST /milestones/{id}/exceptions` (đã triển khai) | chủ hợp đồng bên mua | 400 `EVENT_NOT_VOIDABLE`, 409 `EXCEPTION_ALREADY_OPEN` |
+| `POST /exceptions/{id}/decision` (đã triển khai) | kiểm soát viên bên mua, khác người đề xuất | 403 `BUYER_ONLY`, 409 `SELF_APPROVAL_FORBIDDEN`, `EXCEPTION_ALREADY_DECIDED` |
 | `GET /tasks` (đã triển khai) | `tasks:read` và trong phạm vi hợp đồng | 400 `INVALID_NUMBER:limit` |
 
 Các endpoint chưa đánh dấu triển khai là bản nháp theo `docs/PHAN_TICH_THIET_KE.md` §6. Nhập gói
@@ -126,10 +139,43 @@ lấy điều kiện chứng từ và vai trò duyệt từ gói đã ký, sau k
 đã nhập trước đây còn trống điều kiện. Loại chứng từ chưa có trong bảng thẩm quyền trở thành
 điều kiện cần rà soát dữ liệu.
 
+API members đọc `members[]` từ snapshot đã ký và giữ riêng từng nhiệm vụ của một người.
+`milestones` chứa các `sequence` trong phạm vi nhiệm vụ, đối chiếu trực tiếp với `sequence`
+của mốc trả từ Execution. `null` biểu thị nguồn chưa khai báo phạm vi. Với dữ liệu demo hoặc
+Data Pack không có snapshot, API trả danh sách đã lưu với `duty` và `milestones` bằng `null`.
+Quyền thao tác của người gọi vẫn được kiểm tại API nghiệp vụ tương ứng. OpenAPI có ví dụ lấy
+từ kiểm thử HTTP với hợp đồng `APP-MEMBERS-1`.
+
 Kiểm tra điều kiện chi đọc trạng thái đã lưu. Theo nghiệp vụ CodeCash §3 và §9, cả RELEASE
 (`ELIGIBLE_FOR_PAYMENT`) lẫn PENALTY (`PAID_WITH_PENALTY`) đều có thể lập lệnh nếu hợp đồng
 còn hiệu lực và không có điều kiện chặn nghiệp vụ. Payment cần tiếp tục khoá mốc và đối chiếu quyết
 định trong S4. API chỉ trả mã mốc, mã hợp đồng, trạng thái và cờ `eligible`.
+
+Payment dùng `ServiceClient` với `EXECUTION_URL` hiện có trong Compose và chuyển JWT người gọi.
+Khi execution trả `eligible: false`, payment trả `409 MILESTONE_NOT_ELIGIBLE`. Các lỗi quyền và
+không tìm thấy đi qua cùng mã. Nếu `eligible: true`, payment tiếp tục cần bước khoá mốc và xác nhận
+quyết định của TV5 để tạo lệnh. Khi hai bước này chưa được nối, payment trả `503 UPSTREAM_UNAVAILABLE`.
+
+[OpenAPI S4](openapi.s4-draft.yaml) là bản nháp của thao tác giữ mốc, tra cứu, xác nhận lệnh đã
+ghi và hoàn tác. Các route trong bản nháp chưa chạy. S4 cần kết quả Decision gắn với đúng dữ
+kiện hiện hành của mốc và quyền nội bộ để Payment đối soát sau khi JWT người dùng hết hạn.
+
+Execution chưa gửi `SCW_MILESTONE_FACTS_V1` và chưa nhận `decision.made`. Để nối S3, cần chốt
+nguồn các trường facts bắt buộc mà gói ký v1 chưa mang, gồm `ruleScope`, `invoiceRequired`,
+`approvalQuorum` và thẩm quyền của tác nhân đã ghi sự kiện. Job chấm lại cần danh tính có
+`engine:evaluate` trong ngữ cảnh tổ chức bên mua. Event v1 thiếu `decisionSha256`. Thiết kế S3
+lấy mã băm từ kết quả đã lưu, đối chiếu `evaluationId` và mã băm facts trước khi cập nhật mốc,
+ghi dấu `event.id` theo queue cùng giao dịch và giữ nguyên mốc đang được giữ cho S4.
+
+Ngoại lệ BR-19 ghi đề xuất và quyết định thành hai sự kiện bất biến. Một chứng từ chỉ có một đề xuất mở.
+Chủ hợp đồng chọn chứng từ lịch sử bị đánh dấu sai thẩm quyền hoặc bất thường. Kiểm soát viên bên mua
+duyệt hoặc trả lại. Khi duyệt, giữ sự kiện gốc để truy vết. Nếu hết chứng từ sai quyền của loại đó nhưng
+mốc còn thiếu chứng từ hợp lệ, trạng thái trở về chờ nộp. Quyết định ngoại lệ chưa kích hoạt lần chấm
+TV5 tự động vì adapter S3 đang chờ chốt gói facts. API đọc vẫn trả được danh sách chứng từ đã vô hiệu
+qua hồ sơ có trạng thái `APPROVED`. Đề xuất đang chờ duyệt vào nhóm **Đến lượt tôi** của kiểm soát viên bên mua (`DECIDE_EXCEPTION`) và rời hộp việc sau khi có quyết định.
+
+Đặt `EXECUTION_EXCEPTION_DEMO=true` trong cấu hình execution local để tạo hợp đồng riêng
+`TV4-EXCEPTION-DEMO` với hai mốc. Tắt mặc định. Việc khởi động lại không đặt lại hồ sơ đã test.
 
 Tranh chấp (BR-B09) dùng sự kiện mở và xử lý tham chiếu cùng mã. Yêu cầu bổ sung ghi vào lịch sử
 và giữ mốc ở trạng thái tạm giữ. Giải quyết gỡ điều kiện tranh chấp và đưa mốc về điều kiện còn
@@ -140,6 +186,50 @@ phê duyệt đang chờ được mở và mốc chuyển `WAITING_APPROVAL`. Kh
 mốc chuyển `PENDING_EVALUATION`. Chứng từ được ghi theo metadata khai báo với
 `verificationStatus: UNVERIFIED`, chờ tích hợp tải và xác minh tệp của signing.
 Điều kiện `DONE` ở giai đoạn này biểu thị khai báo hoặc phê duyệt đã được ghi.
+
+## Chạy với database mới trên máy local
+
+Từ thư mục `btl-backend-execution`, dùng Compose của repo cha và cấu hình
+`service/compose.live.yaml`. Project `scw-execution-live` dùng volume PostgreSQL riêng. Signing gửi
+`contract.activated` qua RabbitMQ. Execution lưu hợp đồng và mốc vào database `execution` bằng tài
+khoản `execution`, trong schema `execution`. Payment gọi execution qua mạng Compose và tiếp tục
+xác thực JWT do identity phát.
+
+```powershell
+$env:GATEWAY_PUBLISH_PORT = '3300'
+$env:RABBITMQ_UI_PORT = '25683'
+$compose = @('compose', '-p', 'scw-execution-live', '-f', '../btl-backend/compose.yaml', '-f', 'service/compose.live.yaml')
+docker @compose up -d --build --wait
+Invoke-RestMethod 'http://127.0.0.1:3300/api/v1/health'
+docker @compose exec -T postgres psql -U execution -d execution -c "SELECT current_database(), current_user; SELECT collection, count(*) FROM execution.records GROUP BY collection ORDER BY collection;"
+```
+
+Database nghiệp vụ và danh sách tài khoản bắt đầu trống. Cấu hình tắt seed hợp đồng, Data Pack
+và đăng nhập demo. Đăng ký tổ chức bằng `POST /api/v1/auth/register` hoặc trang `/register` của web.
+Trong thư mục frontend, đặt `$env:VITE_API_PROXY = 'http://127.0.0.1:3300'` trước khi chạy
+`pnpm.cmd dev`. Sau khi hai bên ký hợp đồng qua hệ thống, execution tự nhận gói và hiển thị cho
+thành viên được cấp quyền.
+
+Identity hiện lưu lời mời vào `mail-outbox`. Nếu quản trị stack local cần lấy lời mời đã gửi cho
+một người dùng của họ, truy vấn theo địa chỉ nhận bằng tài khoản quản trị Docker trên máy.
+
+```powershell
+$recipient = Read-Host 'Email đã được mời'
+@'
+SELECT doc->>'link'
+FROM identity.records
+WHERE collection = 'mail-outbox'
+  AND doc->>'kind' = 'INVITATION'
+  AND lower(doc->>'to') = lower(:'recipient')
+ORDER BY ord DESC LIMIT 1;
+'@ | docker @compose exec -T postgres psql -X -At -v ON_ERROR_STOP=1 -v "recipient=$recipient" -U identity -d identity
+```
+
+`docker @compose stop` dừng ứng dụng và giữ dữ liệu. Chạy lại lệnh `up` để dùng cùng volume.
+
+Đã kiểm 11 bước trên project tách riêng. Sau khi signing kích hoạt hợp đồng, execution nhận gói
+qua RabbitMQ và lưu bốn mốc. Nhà cung cấp mở tranh chấp, payment gọi execution và nhận kết quả
+chặn chi. API lịch sử vẫn trả sự kiện tranh chấp sau khi khởi động lại container execution.
 
 ## Chạy mock toàn bộ API TV4
 
@@ -168,7 +258,7 @@ thuộc luồng tích hợp với TV3 và TV5.
 | Ngoại lệ hai người | Chủ hợp đồng đề xuất, `novaan-controller@tv4.test` quyết định | `MS0413`, chứng từ giả lập `MOCK-INVALID-EVIDENCE` |
 | Nhập gói đã ký | `sysadmin@tv4.test` | `POST /contract-imports`, gói v1 |
 
-Các thao tác từ chối, tranh chấp và ngoại lệ vẫn được mô phỏng trong server mock.
+Server mock riêng tiếp tục hỗ trợ từ chối, tranh chấp và ngoại lệ cho các bài demo tách biệt.
 Có thể thử thao tác ghi qua HTTP và tải lại web để xem trạng thái.
 `service/test/mock.test.mjs` chạy cả 12 thao tác và đăng
 nhập mock, với PostgreSQL và RabbitMQ bị vô hiệu hóa trong phiên test.
@@ -217,6 +307,37 @@ Với Compose đã nạp seed, mở `http://127.0.0.1:5173/submissions/MS0416`. 
 `owner@novaan.vn` duyệt mốc. Kiểm `GET /milestones/MS0416` có `PENDING_EVALUATION` và ba bản
 ghi trong collection `events` của PostgreSQL.
 
+## Seed Data Pack cục bộ
+
+Từ thư mục `btl-backend-execution`, cần Python và checkout `../codecash`. Chọn database
+execution của stack local đang dùng. Ví dụ sau áp dụng khi PostgreSQL demo mở cổng 5432 trên host.
+
+```powershell
+pnpm.cmd build
+$env:STORAGE_DRIVER = 'postgres'
+$env:DATABASE_URL = 'postgres://execution:execution-dev@127.0.0.1:5432/execution'
+$env:PG_SCHEMA = 'execution'
+$pack = (Resolve-Path ../codecash/BangD-Case4/DataPack-CASE4_SmartContractWorkflow/01_data).Path
+pnpm.cmd --filter @sc/execution-service seed:datapack $pack
+```
+
+Tham số đầu cũng nhận thư mục gốc Data Pack. Tham số thứ hai là đường dẫn checkout CodeCash
+khi bố trí thư mục khác mặc định. Biến `PYTHON` chọn chương trình Python. Với kho file, dừng tiến
+trình execution trước khi seed và dùng cùng `DATA_DIR` cho seed và service.
+
+Lệnh đọc dữ liệu giả lập và dùng engine CodeCash với cấu hình `WORKFLOW` để lấy kết quả sau toàn
+bộ lịch sử trong pack. Có 100 hợp đồng, 405 mốc và 1.134 sự kiện. Trạng thái `PLANNED` trong CSV là
+trạng thái khởi đầu. Kết quả chạy được lưu cùng điều kiện chứng từ, phê duyệt và tham chiếu tranh
+chấp. Tiền được chuyển chính xác sang chuỗi đồng nguyên. Lịch sử và danh sách tranh chấp đọc qua
+API hiện có. Mã tài liệu trong CSV hiện trong lịch sử. File gốc và SHA-256 của chứng từ thuộc
+luồng nộp mới.
+
+Chạy lại trả số bản ghi thêm bằng 0 và giữ nguyên mốc đã thao tác sau seed. Nếu trước đây đã dùng
+script nhập gói v1 của repo cha, lệnh nhận diện gói mẫu bằng mã tài liệu và dấu băm, giữ nguyên ID
+mốc và bổ sung lịch sử, trạng thái cho mốc chưa sửa. Nếu gặp hợp đồng hoặc mốc xung đột, toàn bộ
+lần nhập được hoàn tác. Lệnh chạy thủ công, từ chối môi trường production và ghi một mục audit cho
+mỗi lần nhập có thay đổi. Các CSV nằm trong checkout CodeCash.
+
 ## Sự kiện
 
 | Phát | Nhận |
@@ -234,6 +355,7 @@ Tệp trong `../codecash` chuyển vào service này (xem `docs/DOI_CHIEU_CODECA
 | `domain/views/tasks.ts` (`taskInbox`) | `tasks.ts` | Đã chuyển nhóm việc của các mốc thực hiện dựa trên điều kiện đã lưu |
 | `domain/context.ts` (`canSee`, `contractRow`), `domain/records.ts` | `executions.service.ts`, `contracts.ts` | Đã chuyển các trường danh sách và phạm vi xem |
 | `domain/seed.ts`, `domain/factory.ts` (`milestonesFor`), `domain/views/responsibility.ts` (`pendingItems`) | `demo.ts`, `demo-milestones.ts` | Đã chuyển hai hợp đồng và bảy mốc cùng bản chụp điều kiện sau khi chấm bằng WORKFLOW |
+| `domain/datapack.ts` (`loadDataPack`), `domain/views/responsibility.ts`, `apps/engine/codecash_engine/pipeline.py` (`evaluate_all`) | `service/scripts/read-datapack.py`, `seed-datapack.ts` | Đọc Data Pack ngoài repo, dùng lại bộ chấm CodeCash và chiếu kết quả sang dữ liệu execution |
 
 ## Rà soát nghiệp vụ
 
@@ -242,6 +364,8 @@ Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã
 - `NGHIEP_VU.md` §2.2, §9.5 và lớp quyền dữ liệu trong thiết kế BTL §2. CodeCash lọc chủ yếu theo
   tổ chức. Danh sách execution kiểm thêm thành viên theo bên của gói hợp đồng. Kiểm soát viên vẫn
   đọc hợp đồng của chính tổ chức mình theo §2.2.
+- BR-A01, BR-A06 và BR-A07. Đọc phân công từ gói đã ký dùng cùng phạm vi với chi tiết hợp đồng.
+  API giữ nhiệm vụ và phạm vi đã lưu, còn quyền thao tác tiếp tục theo vai trò và phạm vi người gọi.
 - `NGHIEP_VU.md` §9.3, §14.4. CodeCash tính trạng thái tổng hợp từ kết quả các mốc. Danh sách đầu
   tiên trả trường `lifecycle` đã lưu. Trạng thái tổng hợp sẽ được bổ sung khi kết nối decision.
 - `NGHIEP_VU.md` §14.3, §14.13. API Chi tiết mốc và Việc cần làm dùng trạng thái và điều kiện đã lưu.
@@ -258,6 +382,9 @@ Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã
   CodeCash kiểm tệp và chạy engine sau thao tác (§6.1, §9.4). Phần nhận bản ghi thực hiện trước,
   chờ TV3 xác minh tệp và TV5 chấm luật. Điều kiện ban đầu lấy từ mốc trong gói đã ký và bảng
   thẩm quyền theo §2.1. Execution không tự sinh kết quả RELEASE hay PENALTY.
+- Theo `NGHIEP_VU.md` §3, §9.2 và §14.3, seed chiếu kết quả HOLD, REJECT, RELEASE, PENALTY của
+  CodeCash sang trạng thái và điều kiện đã chấm. §14.8 bổ sung vai trò từ party để giải
+  thích điều kiện phê duyệt. Đối với tranh chấp, mã giải quyết tiếp tục trỏ vào mã mở gốc (§3).
 
 ## Cải tiến so với CodeCash
 
@@ -267,3 +394,5 @@ Những gì làm khác hoặc tốt hơn bản cũ, và vì sao (dùng cho báo 
   từ triệu đồng trong seed CodeCash. Mỗi bên lấy cùng danh sách với phạm vi của mình thông qua REST.
 - Cập nhật điều kiện mốc, ghi chứng từ hoặc phê duyệt, audit và outbox cùng một giao dịch
   để chặn ghi trùng khi nhiều lượt gửi đến cùng lúc.
+- Seed dùng giao dịch của execution, giữ các mã tham chiếu và chạy lại được. Dữ liệu demo tách
+  khỏi luồng nhận gói đã ký và luồng sự kiện nghiệp vụ thật.
