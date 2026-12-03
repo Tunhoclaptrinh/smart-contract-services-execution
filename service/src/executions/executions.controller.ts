@@ -85,6 +85,15 @@ export class ExecutionsController {
     return this.executions.get(actor, contractId);
   }
 
+  @Get("executions/:contractId/members")
+  @RequirePermission("contracts:read")
+  getMembers(
+    @CurrentUser() actor: Actor,
+    @Param("contractId") contractId: string,
+  ) {
+    return this.executions.getMembers(actor, contractId);
+  }
+
   @Get("milestones/:id")
   @RequirePermission("contracts:read")
   getMilestone(@CurrentUser() actor: Actor, @Param("id") id: string) {
