@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Inject,
@@ -16,11 +17,14 @@ import {
 } from "@sc/nest-common";
 import { randomUUID } from "node:crypto";
 import { CONTRACTS, type ContractRecord } from "./contracts";
+import { EVENTS, type DataPackEvent } from "./datapack-event";
 import { canSee, ExecutionsService } from "./executions.service";
 import type {
   ApprovalInput,
   DisputeResolution,
   EvidenceInput,
+  ExceptionDecisionInput,
+  ExceptionProposalInput,
   Invoice,
 } from "./milestone-action.dto";
 import {
@@ -29,9 +33,23 @@ import {
   type MilestoneRecord,
 } from "./milestones";
 
-const EVENTS = "events";
+type ExceptionAction =
+  | {
+      kind: "EXCEPTION_PROPOSED";
+      eventId: string;
+      note: string;
+      actorName: string;
+    }
+  | {
+      kind: "EXCEPTION_DECIDED";
+      exceptionId: string;
+      approved: boolean;
+      note: string;
+      actorName: string;
+    };
 
 type Action =
+  | ExceptionAction
   | (Omit<EvidenceInput, "invoice"> & {
       kind: "EVIDENCE";
       verificationStatus: "UNVERIFIED";
@@ -53,12 +71,137 @@ type MilestoneEvent = RecordEntity &
     actorId: string;
     actorRole: Actor["role"];
     organizationId: string;
+    origin?: never;
   };
+
+type StoredEvent = MilestoneEvent | DataPackEvent;
+
+function isExceptionCandidate(
+  event: StoredEvent,
+  milestone: MilestoneRecord,
+  contract: ContractRecord,
+): event is DataPackEvent {
+  if (
+    event.kind !== "HISTORICAL_EVIDENCE" ||
+    event.milestoneId !== milestone.id
+  )
+    return false;
+  if (event.exceptionCandidate) return true;
+  // Older imports did not store the engine's flagged event IDs.
+  const condition = milestone.pending.find(
+    ({ kind, subject }) =>
+      kind === "UNAUTHORIZED" && subject === event.eventType,
+  );
+  if (!condition) return false;
+  const partyId =
+    condition.side === "BUYER" ? contract.buyerId : contract.supplierId;
+  return (
+    event.organizationId !== partyId || event.actorPartyType !== condition.side
+  );
+}
+
+function exceptionRequests(events: StoredEvent[], milestoneId: string) {
+  const decisions = new Map(
+    events.flatMap((event) =>
+      event.kind === "EXCEPTION_DECIDED" && event.milestoneId === milestoneId
+        ? [[event.exceptionId, event] as const]
+        : [],
+    ),
+  );
+  return events
+    .flatMap((event) => {
+      if (
+        event.kind !== "EXCEPTION_PROPOSED" ||
+        event.milestoneId !== milestoneId
+      )
+        return [];
+      const decision = decisions.get(event.id);
+      return [
+        {
+          id: event.id,
+          eventId: event.eventId,
+          reason: event.note,
+          proposedBy: { userId: event.actorId, name: event.actorName },
+          proposedAt: event.createdAt,
+          status: decision
+            ? decision.approved
+              ? ("APPROVED" as const)
+              : ("REJECTED" as const)
+            : ("PROPOSED" as const),
+          decidedBy: decision
+            ? { userId: decision.actorId, name: decision.actorName }
+            : null,
+          decidedAt: decision?.createdAt ?? null,
+          decisionNote: decision?.note ?? null,
+        },
+      ];
+    })
+    .sort((a, b) => b.proposedAt.localeCompare(a.proposedAt));
+}
+
+function isMilestoneLocked(
+  milestone: MilestoneRecord,
+  contract: ContractRecord,
+) {
+  return (
+    contract.lifecycle !== "ACTIVE" ||
+    ["COMPLETED", "REJECTED", "PAYMENT_REQUESTED"].includes(milestone.status)
+  );
+}
+
+function applyApprovedException(
+  targetEventId: string,
+  milestone: MilestoneRecord,
+  contract: ContractRecord,
+  events: StoredEvent[],
+) {
+  const candidates = events.filter((event) =>
+    isExceptionCandidate(event, milestone, contract),
+  );
+  const target = candidates.find((event) => event.id === targetEventId);
+  if (!target) return;
+  const voided = new Set(
+    exceptionRequests(events, milestone.id)
+      .filter(({ status }) => status === "APPROVED")
+      .map(({ eventId }) => eventId),
+  );
+  voided.add(targetEventId);
+  if (
+    candidates.some(
+      ({ id, eventType }) => eventType === target.eventType && !voided.has(id),
+    )
+  )
+    return;
+  const condition = milestone.pending.find(
+    ({ kind, subject }) =>
+      kind === "UNAUTHORIZED" && subject === target.eventType,
+  );
+  if (!condition) return;
+  const replacement = milestone.pending.some(
+    ({ kind, subject, state }) =>
+      kind === "EVIDENCE" && subject === target.eventType && state === "DONE",
+  );
+  if (replacement) {
+    milestone.pending = milestone.pending.filter((item) => item !== condition);
+  } else {
+    condition.kind = "EVIDENCE";
+    condition.state = "BLOCKING";
+  }
+  if (
+    milestone.status === "ON_HOLD" &&
+    !milestone.pending.some(
+      ({ kind, state }) =>
+        state !== "DONE" && (kind === "UNAUTHORIZED" || kind === "DATA_ISSUE"),
+    )
+  )
+    milestone.status = "PENDING_EVALUATION";
+  updateMilestoneStatus(milestone);
+}
 
 type ApplyAction = (
   milestone: MilestoneRecord,
   contract: ContractRecord,
-  events: MilestoneEvent[],
+  events: StoredEvent[],
   eventId: string,
 ) => Action;
 
@@ -66,7 +209,7 @@ function checkedInvoice(
   invoice: Invoice | undefined,
   milestone: MilestoneRecord,
   contract: ContractRecord,
-  events: MilestoneEvent[],
+  events: StoredEvent[],
 ): Invoice {
   if (
     !invoice ||
@@ -110,7 +253,9 @@ function checkedInvoice(
 
 function updateMilestoneStatus(milestone: MilestoneRecord) {
   const remaining = milestone.pending.filter(({ state }) => state !== "DONE");
-  if (remaining.some(({ kind }) => kind === "DISPUTE")) {
+  if (
+    remaining.some(({ kind }) => kind === "DISPUTE" || kind === "UNAUTHORIZED")
+  ) {
     milestone.status = "ON_HOLD";
     return;
   }
@@ -154,7 +299,8 @@ export class MilestoneActionsService {
       const { invoice, ...evidence } = input;
       const condition = milestone.pending.find(
         ({ kind, subject }) =>
-          kind === "EVIDENCE" && subject === input.eventType,
+          (kind === "EVIDENCE" || kind === "UNAUTHORIZED") &&
+          subject === input.eventType,
       );
       const requiredRole =
         condition?.side === "SUPPLIER" ? "SUPPLIER" : "LEGAL_REVIEWER";
@@ -179,6 +325,29 @@ export class MilestoneActionsService {
       };
       if (input.eventType === "INVOICE")
         action.invoice = checkedInvoice(invoice, milestone, contract, events);
+      if (condition.kind === "UNAUTHORIZED") {
+        const voided = new Set(
+          exceptionRequests(events, id)
+            .filter(({ status }) => status === "APPROVED")
+            .map(({ eventId }) => eventId),
+        );
+        if (
+          events.some(
+            (event) =>
+              isExceptionCandidate(event, milestone, contract) &&
+              event.eventType === input.eventType &&
+              !voided.has(event.id),
+          )
+        ) {
+          milestone.pending.push({
+            ...condition,
+            key: `UNAUTHORIZED:${input.eventType}`,
+          });
+        } else if (milestone.status === "ON_HOLD") {
+          milestone.status = "PENDING_EVALUATION";
+        }
+      }
+      condition.kind = "EVIDENCE";
       condition.state = "DONE";
       return action;
     });
@@ -239,7 +408,7 @@ export class MilestoneActionsService {
 
   async listEvidence(actor: Actor, id: string) {
     await this.executions.readMilestone(actor, id);
-    const events = (await this.repository.list(EVENTS)) as MilestoneEvent[];
+    const events = (await this.repository.list(EVENTS)) as StoredEvent[];
     return events.flatMap((event) =>
       event.milestoneId === id && event.kind === "EVIDENCE"
         ? [
@@ -259,22 +428,31 @@ export class MilestoneActionsService {
 
   async history(actor: Actor, id: string) {
     await this.executions.readMilestone(actor, id);
-    const events = (await this.repository.list(EVENTS)) as MilestoneEvent[];
+    const events = (await this.repository.list(EVENTS)) as StoredEvent[];
     return events
       .filter((event) => event.milestoneId === id)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .map((event) => ({
         id: event.id,
-        kind: event.kind,
+        kind: event.kind === "HISTORICAL_EVIDENCE" ? "EVIDENCE" : event.kind,
         at: event.createdAt,
-        ...("note" in event && { note: event.note }),
+        ...(event.origin === "DATA_PACK"
+          ? {
+              eventType: event.eventType,
+              eventStatus: event.eventStatus,
+              documentId: event.documentId,
+              note: [event.eventType, event.documentId, event.note]
+                .filter(Boolean)
+                .join(" · "),
+            }
+          : "note" in event && { note: event.note }),
       }));
   }
 
   async listDisputes(actor: Actor, id: string) {
     await this.executions.readMilestone(actor, id);
     const events = (
-      (await this.repository.list(EVENTS)) as MilestoneEvent[]
+      (await this.repository.list(EVENTS)) as StoredEvent[]
     ).filter((event) => event.milestoneId === id);
     return events.flatMap((event) =>
       event.kind === "DISPUTE_OPENED"
@@ -331,7 +509,7 @@ export class MilestoneActionsService {
     disputeId: string,
     input: DisputeResolution,
   ) {
-    const events = (await this.repository.list(EVENTS)) as MilestoneEvent[];
+    const events = (await this.repository.list(EVENTS)) as StoredEvent[];
     const dispute = events.find(
       (event) => event.id === disputeId && event.kind === "DISPUTE_OPENED",
     );
@@ -356,10 +534,125 @@ export class MilestoneActionsService {
     });
   }
 
-  private record(actor: Actor, id: string, apply: ApplyAction) {
+  async listExceptions(actor: Actor, id: string) {
+    const { milestone, contract } = await this.executions.readMilestone(
+      actor,
+      id,
+    );
+    const events = (await this.repository.list(EVENTS)) as StoredEvent[];
+    const requests = exceptionRequests(events, id);
+    const requested = new Set(
+      requests
+        .filter(({ status }) => status !== "REJECTED")
+        .map(({ eventId }) => eventId),
+    );
+    const candidates = events.flatMap((event) =>
+      isExceptionCandidate(event, milestone, contract) &&
+      !requested.has(event.id)
+        ? [
+            {
+              id: event.id,
+              eventType: event.eventType,
+              documentId: event.documentId,
+            },
+          ]
+        : [],
+    );
+    const canAct =
+      !isMilestoneLocked(milestone, contract) &&
+      actor.organizationId === contract.buyerId;
+    return {
+      requests,
+      candidates,
+      canPropose: canAct && actor.role === "CONTRACT_OWNER",
+      canDecide: canAct && actor.role === "ADMIN_AUDITOR",
+    };
+  }
+
+  proposeException(actor: Actor, id: string, input: ExceptionProposalInput) {
+    return this.record(actor, id, (milestone, contract, events) => {
+      if (
+        actor.role !== "CONTRACT_OWNER" ||
+        actor.organizationId !== contract.buyerId
+      )
+        throw new ForbiddenException("CONTRACT_OWNER_ONLY");
+      const eventId = input.eventId.trim();
+      const requests = exceptionRequests(events, id).filter(
+        (item) => item.eventId === eventId,
+      );
+      if (requests.some(({ status }) => status === "PROPOSED"))
+        throw new ConflictException("EXCEPTION_ALREADY_OPEN");
+      if (
+        requests.some(({ status }) => status === "APPROVED") ||
+        !events.some(
+          (event) =>
+            event.id === eventId &&
+            isExceptionCandidate(event, milestone, contract),
+        )
+      )
+        throw new BadRequestException("EVENT_NOT_VOIDABLE");
+      return {
+        kind: "EXCEPTION_PROPOSED",
+        eventId,
+        note: input.reason.trim(),
+        actorName: actor.displayName,
+      };
+    });
+  }
+
+  async decideException(
+    actor: Actor,
+    exceptionId: string,
+    input: ExceptionDecisionInput,
+  ) {
+    const events = (await this.repository.list(EVENTS)) as StoredEvent[];
+    const proposal = events.find(
+      (event) =>
+        event.kind === "EXCEPTION_PROPOSED" && event.id === exceptionId,
+    );
+    if (!proposal || proposal.kind !== "EXCEPTION_PROPOSED")
+      throw new NotFoundException("EXCEPTION_NOT_FOUND");
+    return this.record(
+      actor,
+      proposal.milestoneId,
+      (milestone, contract, currentEvents) => {
+        if (
+          actor.role !== "ADMIN_AUDITOR" ||
+          actor.organizationId !== contract.buyerId
+        )
+          throw new ForbiddenException("BUYER_ONLY");
+        if (proposal.actorId === actor.id)
+          throw new ConflictException("SELF_APPROVAL_FORBIDDEN");
+        if (
+          currentEvents.some(
+            (event) =>
+              event.kind === "EXCEPTION_DECIDED" &&
+              event.exceptionId === exceptionId,
+          )
+        )
+          throw new ConflictException("EXCEPTION_ALREADY_DECIDED");
+        if (input.approve)
+          applyApprovedException(
+            proposal.eventId,
+            milestone,
+            contract,
+            currentEvents,
+          );
+        return {
+          kind: "EXCEPTION_DECIDED",
+          exceptionId,
+          approved: input.approve,
+          note: input.note?.trim() ?? "",
+          actorName: actor.displayName,
+        };
+      },
+    );
+  }
+
+  private async record(actor: Actor, id: string, apply: ApplyAction) {
     const now = new Date().toISOString();
     const metadata = { version: 1, createdAt: now, updatedAt: now };
-    return this.repository.transact(
+    const { recordId: _, ...receipt } = await this.repository.transact(
       [CONTRACTS, MILESTONES, EVENTS, OUTBOX],
       (tables) => {
         const milestone = (tables[MILESTONES] as MilestoneRecord[]).find(
@@ -372,15 +665,10 @@ export class MilestoneActionsService {
         if (!contract || !canSee(contract, actor))
           throw new ForbiddenException("CONTRACT_ACCESS_DENIED");
         initializeImportedConditions(milestone, contract.snapshot);
-        if (
-          contract.lifecycle !== "ACTIVE" ||
-          ["COMPLETED", "REJECTED", "PAYMENT_REQUESTED"].includes(
-            milestone.status,
-          )
-        ) {
+        if (isMilestoneLocked(milestone, contract)) {
           throw new ConflictException("MILESTONE_LOCKED");
         }
-        const events = tables[EVENTS] as MilestoneEvent[];
+        const events = tables[EVENTS] as StoredEvent[];
         const eventId = randomUUID();
         const action = apply(milestone, contract, events, eventId);
         events.push({
@@ -393,7 +681,11 @@ export class MilestoneActionsService {
           actorRole: actor.role,
           organizationId: actor.organizationId,
         });
-        updateMilestoneStatus(milestone);
+        if (
+          action.kind !== "EXCEPTION_PROPOSED" &&
+          action.kind !== "EXCEPTION_DECIDED"
+        )
+          updateMilestoneStatus(milestone);
         milestone.updatedAt = now;
         milestone.version++;
         if (action.kind === "EVIDENCE" || action.kind === "APPROVAL")
@@ -442,7 +734,18 @@ export class MilestoneActionsService {
             }),
           );
         }
-        return { id: eventId, milestoneId: id, status: milestone.status };
+        return {
+          id:
+            action.kind === "EXCEPTION_DECIDED" ? action.exceptionId : eventId,
+          recordId: eventId,
+          milestoneId: id,
+          status:
+            action.kind === "EXCEPTION_DECIDED"
+              ? action.approved
+                ? "APPROVED"
+                : "REJECTED"
+              : milestone.status,
+        };
       },
       (result) => [
         {
@@ -453,9 +756,10 @@ export class MilestoneActionsService {
           actorRole: actor.role,
           action: "RECORD_MILESTONE_EVENT",
           resource: EVENTS,
-          recordId: result.id,
+          recordId: result.recordId,
         },
       ],
     );
+    return receipt;
   }
 }

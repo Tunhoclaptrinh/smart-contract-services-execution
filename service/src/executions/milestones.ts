@@ -56,6 +56,17 @@ const evidenceSide = new Map<string, PendingItem["side"]>([
   ["WARRANTY_COMPLETED", "SUPPLIER"],
 ]);
 
+export function evidenceCondition(subject: string): PendingItem {
+  const side = evidenceSide.get(subject);
+  return {
+    key: `EVENT:${subject}`,
+    kind: side ? "EVIDENCE" : "DATA_ISSUE",
+    side: side ?? "BUYER",
+    subject,
+    state: "BLOCKING",
+  };
+}
+
 /** Seed execution work from signed terms before the first decision. Also reads old v1 imports. */
 export function initializeImportedConditions(
   milestone: MilestoneRecord,
@@ -71,16 +82,10 @@ export function initializeImportedConditions(
   const required = [...new Set(terms.requiredEvents)];
   const needsEvidence = required.some((event) => event !== "CONTRACT_SIGNED");
   milestone.pending = [
-    ...required.map((subject): PendingItem => {
-      const side = evidenceSide.get(subject);
-      return {
-        key: `EVENT:${subject}`,
-        kind: side ? "EVIDENCE" : "DATA_ISSUE",
-        side: side ?? "BUYER",
-        subject,
-        state: subject === "CONTRACT_SIGNED" ? "DONE" : "BLOCKING",
-      };
-    }),
+    ...required.map((subject): PendingItem => ({
+      ...evidenceCondition(subject),
+      state: subject === "CONTRACT_SIGNED" ? "DONE" : "BLOCKING",
+    })),
     ...[...new Set(terms.approvalRoles)].map((subject): PendingItem => ({
       key: `APPROVAL:${subject}`,
       kind: "APPROVAL",

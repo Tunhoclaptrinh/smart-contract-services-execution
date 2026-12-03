@@ -468,6 +468,62 @@ paths:
   /milestones/{id}/exceptions:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: listExceptions
+      summary: Đọc đề xuất và chứng từ có thể vô hiệu theo mốc
+      x-permission: exceptions:read
+      responses:
+        "200":
+          description: Hồ sơ ngoại lệ, chứng từ đủ điều kiện và quyền thao tác của người gọi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [requests, candidates, canPropose, canDecide]
+                        properties:
+                          requests:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id: { type: string }
+                                eventId: { type: string }
+                                reason: { type: string }
+                                status:
+                                  {
+                                    type: string,
+                                    enum: [PROPOSED, APPROVED, REJECTED],
+                                  }
+                                proposedAt: { type: string, format: date-time }
+                                proposedBy:
+                                  type: object
+                                  properties:
+                                    userId: { type: string }
+                                    name: { type: string }
+                                decidedAt:
+                                  { type: [string, "null"], format: date-time }
+                                decidedBy:
+                                  type: [object, "null"]
+                                  properties:
+                                    userId: { type: string }
+                                    name: { type: string }
+                                decisionNote: { type: [string, "null"] }
+                          candidates:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                id: { type: string }
+                                eventType: { type: string }
+                                documentId: { type: [string, "null"] }
+                          canPropose: { type: boolean }
+                          canDecide: { type: boolean }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
     post:
       operationId: proposeException
       x-mock-available: true
@@ -482,8 +538,8 @@ paths:
               additionalProperties: false
               required: [eventId, reason]
               properties:
-                eventId: { type: string, minLength: 1 }
-                reason: { type: string, minLength: 1 }
+                eventId: { type: string, minLength: 1, maxLength: 255 }
+                reason: { type: string, minLength: 1, maxLength: 2000 }
       responses:
         "201": { $ref: "#/components/responses/Created" }
         "400":
@@ -497,6 +553,11 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409":
+          description: Đề xuất cho chứng từ đang mở hoặc mốc đã khóa.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /exceptions/{id}/decision:
     parameters:
       - name: id
@@ -507,7 +568,7 @@ paths:
     post:
       operationId: decideException
       x-mock-available: true
-      summary: Duyệt hoặc trả lại đề xuất ngoại lệ
+      summary: Kiểm soát viên bên mua duyệt hoặc trả lại đề xuất ngoại lệ
       x-permission: exceptions:decide
       requestBody:
         required: true
@@ -529,7 +590,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
-          description: Người đề xuất tự duyệt (`SELF_APPROVAL_FORBIDDEN`, BR-B12) hoặc đề xuất đã xử lý (`EXCEPTION_ALREADY_DECIDED`).
+          description: Người đề xuất tự duyệt (`SELF_APPROVAL_FORBIDDEN`, BR-B12), đề xuất đã xử lý (`EXCEPTION_ALREADY_DECIDED`) hoặc mốc đã khóa (`MILESTONE_LOCKED`).
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -883,7 +944,9 @@ components:
         ]
       properties:
         id: { type: string }
-        kind: { type: string }
+        kind:
+          type: string
+          description: DECIDE_EXCEPTION là đề xuất đang chờ quyết định của kiểm soát viên bên mua.
         group: { enum: [MINE, UPCOMING, WAITING] }
         contractId: { type: string }
         contractTitle: { type: string }

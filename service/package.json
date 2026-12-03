@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "tsx watch src/main.ts",
     "mock": "tsc -p ../packages/nest-common/tsconfig.json && tsc -p tsconfig.json && node mock/run.mjs",
+    "seed:datapack": "node scripts/seed-datapack.mjs",
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"

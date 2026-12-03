@@ -1,0 +1,213 @@
+openapi: 3.1.0
+info:
+  title: Execution S4 Draft
+  version: 0.1.0-draft
+  description: >-
+    Bản nháp chưa có route chạy. Payment lưu reservationId trước khi gọi và gửi lại đúng ID
+    cùng body khi thử lại. x-request-id chỉ dùng để theo dấu request.
+servers:
+  - url: /api/v1
+x-implementation-status: DRAFT
+security:
+  - paymentServiceIdentity: []
+paths:
+  /milestones/{milestoneId}/payment-reservations/{reservationId}:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+      - $ref: "#/components/parameters/ReservationId"
+    put:
+      operationId: reserveMilestoneForPayment
+      summary: Giữ mốc cho một lần lập lệnh chi
+      x-delegated-permission: payments:transfer
+      description: >-
+        Yêu cầu ngữ cảnh người dùng thuộc bên mua, có quyền chuyển tiền và có phạm vi hợp đồng
+        như API eligibility. Execution kiểm lại eligibility và quyết định đã lưu cho dữ kiện
+        hiện hành. Kiểm tra, giữ mốc, lưu trạng thái trước đó và cập nhật PAYMENT_REQUESTED
+        cùng giao dịch. Chỉ có một lần giữ đang hiệu lực trên mỗi mốc. Trong thời gian giữ, chặn
+        thao tác chứng từ, tranh chấp và cập nhật kết quả chấm có thể làm thay đổi điều kiện chi.
+        Sau khi giữ, Payment đọc lại Decision và đối chiếu trước khi ghi lệnh.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DecisionReference" }
+      responses:
+        "201": { $ref: "#/components/responses/Reservation" }
+        "200": { $ref: "#/components/responses/Reservation" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "./openapi.yaml#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          { $ref: "./openapi.yaml#/components/responses/MilestoneNotFound" }
+        "409":
+          description: MILESTONE_NOT_ELIGIBLE, MILESTONE_LOCKED hoặc DECISION_CHANGED.
+          content:
+            application/problem+json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
+        "422":
+          description: IDEMPOTENCY_KEY_REUSED khi reservationId đã dùng với yêu cầu khác.
+          content:
+            application/problem+json:
+              schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
+    get:
+      operationId: getPaymentReservation
+      summary: Tra trạng thái lần giữ mốc để đối soát
+      description: >-
+        Tra theo tổ chức bên mua, milestoneId và reservationId. Nếu chưa tìm thấy sau timeout,
+        Payment có thể gửi lại PUT với cùng reservationId và body. Kết quả chưa tìm thấy chưa
+        xác nhận giao dịch trước đó đã thất bại.
+      responses:
+        "200": { $ref: "#/components/responses/Reservation" }
+        "401": { $ref: "./openapi.yaml#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ReservationNotFound" }
+  /milestones/{milestoneId}/payment-reservations/{reservationId}/confirmation:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+      - $ref: "#/components/parameters/ReservationId"
+    put:
+      operationId: confirmPaymentReservation
+      summary: Gắn lệnh đã ghi với đúng lần giữ mốc
+      description: >-
+        Gọi sau khi Payment đã commit lệnh. Cùng orderId có thể gửi lại. Mốc vẫn ở
+        PAYMENT_REQUESTED để chờ kết quả chi.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [orderId]
+              properties:
+                orderId: { type: string, minLength: 1 }
+      responses:
+        "200": { $ref: "#/components/responses/Reservation" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "./openapi.yaml#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ReservationNotFound" }
+        "409": { $ref: "#/components/responses/StateConflict" }
+  /milestones/{milestoneId}/payment-reservations/{reservationId}/cancellation:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+      - $ref: "#/components/parameters/ReservationId"
+    put:
+      operationId: cancelPaymentReservation
+      summary: Hoàn tác đúng lần giữ khi việc lập lệnh đã thất bại
+      description: >-
+        Payment gọi sau khi đã xác định lần lập lệnh thất bại và sẽ không còn ghi lệnh được.
+        Execution chỉ hoàn tác nếu chính reservationId này vẫn đang giữ mốc. Ghi CANCELLED
+        và trả mốc về trạng thái trước khóa trong cùng giao dịch. Retry cùng yêu cầu trả lại
+        kết quả cũ. Lần giữ đã xác nhận lệnh hoặc không còn sở hữu mốc trả xung đột.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { const: PAYMENT_ORDER_CREATE_FAILED }
+      responses:
+        "200": { $ref: "#/components/responses/Reservation" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "./openapi.yaml#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/ReservationNotFound" }
+        "409": { $ref: "#/components/responses/StateConflict" }
+components:
+  securitySchemes:
+    paymentServiceIdentity:
+      type: http
+      scheme: bearer
+      description: >-
+        Danh tính nội bộ Payment theo tổ chức bên mua và lần giữ. Bearer là phương án trong
+        bản nháp. Cơ chế cấp, truyền ngữ cảnh người dùng và kiểm token khi job chạy lại
+        còn chờ TV1 và nhóm trưởng chốt.
+      x-implementation-status: PENDING_AUTH_CONTRACT
+  parameters:
+    MilestoneId:
+      in: path
+      name: milestoneId
+      required: true
+      description: Chuỗi ID đã đọc từ Execution.
+      schema: { type: string }
+    ReservationId:
+      in: path
+      name: reservationId
+      required: true
+      schema: { type: string, format: uuid }
+  responses:
+    Reservation:
+      description: Trạng thái đã lưu của lần giữ
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: "./openapi.yaml#/components/schemas/Success" }
+              - properties:
+                  data: { $ref: "#/components/schemas/Reservation" }
+    InvalidBody:
+      description: Yêu cầu không hợp lệ.
+      content:
+        application/problem+json:
+          schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
+    Forbidden:
+      description: PERMISSION_DENIED, BUYER_ONLY hoặc CONTRACT_ACCESS_DENIED.
+      content:
+        application/problem+json:
+          schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
+    ReservationNotFound:
+      description: PAYMENT_RESERVATION_NOT_FOUND.
+      content:
+        application/problem+json:
+          schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
+    StateConflict:
+      description: RESERVATION_STATE_CONFLICT.
+      content:
+        application/problem+json:
+          schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
+  schemas:
+    EvaluationId:
+      type: string
+      format: uuid
+    DecisionSha256:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+    PayableVnd:
+      type: string
+      pattern: "^(0|[1-9][0-9]*)$"
+      description: Số đồng nguyên từ Decision.
+    DecisionReference:
+      type: object
+      additionalProperties: false
+      required: [evaluationId, decisionSha256, payableVnd]
+      properties:
+        evaluationId: { $ref: "#/components/schemas/EvaluationId" }
+        decisionSha256: { $ref: "#/components/schemas/DecisionSha256" }
+        payableVnd: { $ref: "#/components/schemas/PayableVnd" }
+    Reservation:
+      type: object
+      required:
+        [
+          reservationId,
+          milestoneId,
+          contractId,
+          state,
+          milestoneStatus,
+          evaluationId,
+          decisionSha256,
+          payableVnd,
+        ]
+      properties:
+        reservationId: { type: string, format: uuid }
+        milestoneId: { type: string }
+        contractId: { type: string }
+        state: { enum: [RESERVED, CONFIRMED, CANCELLED] }
+        milestoneStatus: { type: string }
+        evaluationId: { $ref: "#/components/schemas/EvaluationId" }
+        decisionSha256: { $ref: "#/components/schemas/DecisionSha256" }
+        payableVnd: { $ref: "#/components/schemas/PayableVnd" }
+        orderId: { type: string }

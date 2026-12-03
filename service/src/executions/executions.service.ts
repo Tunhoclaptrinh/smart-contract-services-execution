@@ -13,6 +13,7 @@ import {
   type ListSpec,
 } from "@sc/nest-common";
 import { CONTRACTS, contractRow, type ContractRecord } from "./contracts";
+import { EVENTS } from "./datapack-event";
 import {
   initializeImportedConditions,
   MILESTONES,
@@ -172,7 +173,13 @@ export class ExecutionsService {
         snapshots.get(milestone.contractId),
       );
     }
-    const tasks = taskInbox(actor, visible, milestones);
+    const events =
+      visible.length &&
+      actor.role === "ADMIN_AUDITOR" &&
+      can(actor.role, "exceptions:decide")
+        ? await this.repository.list(EVENTS)
+        : [];
+    const tasks = taskInbox(actor, visible, milestones, events);
     const limit = query.limit ?? 20;
     const totalPages = Math.max(1, Math.ceil(tasks.length / limit));
     const page = Math.min(query.page ?? 1, totalPages);

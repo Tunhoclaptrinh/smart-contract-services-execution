@@ -5,7 +5,15 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Hiện đề xuất ngoại lệ đang chờ duyệt trong hộp việc của kiểm soát viên bên mua.
+
+- Nối đề xuất, đọc và xử lý ngoại lệ chứng từ BR-19 với quyền tách nhiệm và giao dịch audit.
+
 - Thêm API đọc thành viên, nhiệm vụ và phạm vi mốc từ gói hợp đồng đã ký.
+- Thêm cấu hình chạy stack cục bộ với database execution riêng, RabbitMQ và đăng nhập thật.
+  Tắt nạp dữ liệu và tài khoản demo trong project này.
+- Nạp Data Pack cục bộ với 405 trạng thái mốc từ engine CodeCash và lịch sử gắn mốc. Hỗ trợ chạy
+  lại và nâng dữ liệu demo đã nhập theo gói v1 còn nguyên.
 - Thêm kiểm tra điều kiện chi theo trạng thái mốc đã lưu, API đọc chứng từ và lịch sử, thao tác
   từ chối và luồng mở, yêu cầu bổ sung, giải quyết tranh chấp trên stack thật.
 - Khởi tạo điều kiện chứng từ và vai trò phê duyệt từ gói hợp đồng đã ký để làm việc ngay trên mốc mới.
