@@ -5,6 +5,7 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Thêm API đọc thành viên, nhiệm vụ và phạm vi mốc từ gói hợp đồng đã ký.
 - Thêm kiểm tra điều kiện chi theo trạng thái mốc đã lưu, API đọc chứng từ và lịch sử, thao tác
   từ chối và luồng mở, yêu cầu bổ sung, giải quyết tranh chấp trên stack thật.
 - Khởi tạo điều kiện chứng từ và vai trò phê duyệt từ gói hợp đồng đã ký để làm việc ngay trên mốc mới.

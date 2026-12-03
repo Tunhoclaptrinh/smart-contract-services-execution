@@ -106,6 +106,7 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `POST /contract-imports` (đã triển khai) | `contract-imports:create` của `SYSTEM_ADMIN`, signing gửi bằng sự kiện | 403 `PERMISSION_DENIED`, 409 `ALREADY_IMPORTED`, 422 `PACKAGE_INVALID` |
 | `GET /executions` (đã triển khai) | `contracts:read` và đúng bên, thành viên hoặc kiểm soát viên của tổ chức | 400 `INVALID_NUMBER:limit`, 401 `AUTHENTICATION_REQUIRED`, 403 `PERMISSION_DENIED` |
 | `GET /executions/{contractId}` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
+| `GET /executions/{contractId}/members` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
 | `GET /milestones/{id}` (đã triển khai) | `contracts:read` và trong phạm vi | 404 `MILESTONE_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` |
 | `GET /milestones/{id}/payment-eligibility` (đã triển khai) | `payments:transfer`, bên mua và trong phạm vi | 403 `BUYER_ONLY`, `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
 | `GET /milestones/{id}/evidence`, `GET /milestones/{id}/history` (đã triển khai) | `contracts:read` và trong phạm vi | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
@@ -125,6 +126,15 @@ lấy điều kiện chứng từ và vai trò duyệt từ gói đã ký, sau k
 `PENDING_EVALUATION` để chờ phần chấm của decision. API hiển thị cùng điều kiện cho các gói v1
 đã nhập trước đây còn trống điều kiện. Loại chứng từ chưa có trong bảng thẩm quyền trở thành
 điều kiện cần rà soát dữ liệu.
+
+API members trả từng nhiệm vụ từ `members[]` trong snapshot đã ký. Các giá trị
+`userId`, `side`, `duty` và danh sách `milestones` có trong snapshot được giữ
+nguyên khi đọc lại. API không tra phân công hiện tại. Một người có thể có nhiều nhiệm vụ.
+`milestones` chứa `sequence` của các mốc được khai báo. `milestones: null` nghĩa
+là snapshot chưa khai báo phạm vi mốc. Payment chỉ có căn cứ đối chiếu mốc khi snapshot
+có danh sách tường minh. Với dữ liệu demo hoặc Data Pack thiếu snapshot, API đọc thành viên
+đã lưu với `duty: null` và `milestones: null`. Quyền thao tác vẫn do API nghiệp vụ
+tương ứng kiểm tra.
 
 Kiểm tra điều kiện chi đọc trạng thái đã lưu. Theo nghiệp vụ CodeCash §3 và §9, cả RELEASE
 (`ELIGIBLE_FOR_PAYMENT`) lẫn PENALTY (`PAID_WITH_PENALTY`) đều có thể lập lệnh nếu hợp đồng

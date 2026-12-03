@@ -409,6 +409,77 @@ test("allows an administrator to import a valid package and refuses invalid or r
   assert.equal(Object.hasOwn(data.contract, "snapshot"), false);
 });
 
+test("reads signed member duties and their milestone scopes within the contract", async () => {
+  const admin = { id: "u-admin", organizationId: "OPS", role: "SYSTEM_ADMIN" };
+  const finance = { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" };
+  const pkg = signedPackage("APP-MEMBERS-1");
+  const members = [
+    { userId: buyer.id, side: "BUYER", duty: "EXECUTOR", milestones: [1] },
+    { userId: buyer.id, side: "BUYER", duty: "APPROVER", milestones: [2] },
+    { userId: finance.id, side: "BUYER", duty: "REPRESENTATIVE" },
+    { userId: supplier.id, side: "SUPPLIER", duty: "REPRESENTATIVE" },
+  ];
+  pkg.members = members;
+  pkg.contract.valueVnd = "100";
+  const [milestone] = pkg.milestones;
+  pkg.milestones = [
+    { ...milestone, percent: "75", plannedVnd: "75" },
+    { ...milestone, sequence: 2, percent: "25", plannedVnd: "25" },
+  ];
+  const imported = await get("/contract-imports", admin, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(pkg),
+  });
+  assert.equal(imported.status, 201, await imported.text());
+
+  const path = `/executions/${pkg.contract.id}/members`;
+  const response = await get(path, finance, {
+    headers: { "x-request-id": "tv5-members" },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    success: true,
+    data: {
+      contractId: pkg.contract.id,
+      members: members.map((member) => ({ milestones: null, ...member })),
+    },
+    requestId: "tv5-members",
+  });
+
+  for (const [url, actor, status, code] of [
+    [path, undefined, 401, "AUTHENTICATION_REQUIRED"],
+    [path, admin, 403, "PERMISSION_DENIED"],
+    [path, { ...finance, id: "u-unassigned" }, 403, "CONTRACT_ACCESS_DENIED"],
+    [
+      path,
+      { ...finance, organizationId: "B999" },
+      403,
+      "CONTRACT_ACCESS_DENIED",
+    ],
+    ["/executions/missing/members", finance, 404, "CONTRACT_NOT_FOUND"],
+  ]) {
+    const denied = await get(url, actor);
+    assert.equal(denied.status, status);
+    assert.equal((await denied.json()).code, code);
+  }
+});
+
+test("returns unknown duties and scopes for demo members without a signed package", async () => {
+  const response = await get("/executions/CT0103/members", buyer);
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data.contractId, "CT0103");
+  assert.deepEqual(
+    data.members.map(({ userId }) => userId),
+    ["u-owner", "u-legal", "u-finance", "u-secondary", "u-supplier"],
+  );
+  for (const member of data.members) {
+    assert.equal(member.duty, null);
+    assert.equal(member.milestones, null);
+  }
+});
+
 test("deduplicates activated contracts by package identity and parks an invalid event", async () => {
   const bus = new MemoryBus();
   await app.get(ContractImportsService).subscribe(bus);

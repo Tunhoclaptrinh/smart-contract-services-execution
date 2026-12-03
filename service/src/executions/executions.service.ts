@@ -102,6 +102,24 @@ export class ExecutionsService {
     };
   }
 
+  async getMembers(actor: Actor, contractId: string) {
+    const contract = await this.readContract(actor, contractId);
+    const members = contract.snapshot
+      ? contract.snapshot.members.map(({ userId, side, duty, milestones }) => ({
+          userId,
+          side,
+          duty,
+          milestones: milestones ?? null,
+        }))
+      : contract.members.map(({ userId, side }) => ({
+          userId,
+          side,
+          duty: null,
+          milestones: null,
+        }));
+    return { contractId: contract.id, members };
+  }
+
   async getMilestone(actor: Actor, id: string) {
     const { milestone } = await this.readMilestone(actor, id);
     return milestoneRow(milestone);

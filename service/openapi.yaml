@@ -99,6 +99,80 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /executions/{contractId}/members:
+    parameters:
+      - name: contractId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getExecutionMembers
+      summary: Đọc thành viên và phạm vi phân công của hợp đồng đã ký
+      x-permission: contracts:read
+      description: >-
+        Dùng cùng phạm vi dữ liệu với chi tiết hợp đồng. Mỗi mục giữ nhiệm vụ và phạm vi
+        của một mục trong gói đã ký. Một userId có thể xuất hiện ở nhiều nhiệm vụ.
+        Gói hoặc dữ liệu mẫu thiếu phạm vi trả milestones bằng null. Dữ liệu mẫu không có
+        gói đã ký trả duty bằng null. Quyền thao tác vẫn được kiểm tại API thao tác tương ứng.
+      responses:
+        "200":
+          description: Thành viên trong phạm vi hợp đồng
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [contractId, members]
+                        properties:
+                          contractId: { type: string }
+                          members:
+                            type: array
+                            items:
+                              { $ref: "#/components/schemas/ExecutionMember" }
+              example:
+                success: true
+                data:
+                  contractId: APP-MEMBERS-1
+                  members:
+                    - {
+                        userId: u-owner,
+                        side: BUYER,
+                        duty: EXECUTOR,
+                        milestones: [1],
+                      }
+                    - {
+                        userId: u-owner,
+                        side: BUYER,
+                        duty: APPROVER,
+                        milestones: [2],
+                      }
+                    - {
+                        userId: u-finance,
+                        side: BUYER,
+                        duty: REPRESENTATIVE,
+                        milestones: null,
+                      }
+                    - {
+                        userId: u-supplier,
+                        side: SUPPLIER,
+                        duty: REPRESENTATIVE,
+                        milestones: null,
+                      }
+                requestId: tv5-members
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: Ngoài phạm vi hợp đồng (`CONTRACT_ACCESS_DENIED`) hoặc thiếu quyền (`PERMISSION_DENIED`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: Không tìm thấy hợp đồng (`CONTRACT_NOT_FOUND`).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /contract-imports:
     post:
       operationId: importSignedContract
@@ -577,6 +651,19 @@ components:
                           description: Chỉ có khi chạy server mock.,
                         }
   schemas:
+    ExecutionMember:
+      type: object
+      required: [userId, side, duty, milestones]
+      properties:
+        userId: { type: string }
+        side: { enum: [BUYER, SUPPLIER] }
+        duty:
+          type: [string, "null"]
+          description: Nhiệm vụ trong gói đã ký. Null khi chỉ có dữ liệu thành viên demo hoặc Data Pack.
+        milestones:
+          type: [array, "null"]
+          items: { type: integer }
+          description: Các sequence trong phạm vi nhiệm vụ. Null khi nguồn không khai báo phạm vi.
     Success:
       type: object
       required: [success, requestId, data]
@@ -688,6 +775,15 @@ components:
           }
         at: { type: string, format: date-time }
         note: { type: string }
+        eventType:
+          type: string
+          description: Original event type for an imported Data Pack entry.
+        eventStatus:
+          type: string
+          description: Original event status for an imported Data Pack entry.
+        documentId:
+          type: [string, "null"]
+          description: Data Pack document reference. A reference does not include the original file.
     EvidenceRecord:
       type: object
       required:
