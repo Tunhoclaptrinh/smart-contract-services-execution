@@ -27,6 +27,7 @@ import {
   type MilestoneDecision,
   type MilestoneRecord,
 } from "./milestones";
+import { signedEvaluationPolicy } from "./signed-evaluation-policy";
 
 interface FactEvent {
   id: string;
@@ -80,7 +81,12 @@ export function evaluationFacts(
   const terms = snapshot?.milestones.find(
     ({ sequence }) => sequence === milestone.sequence,
   );
-  if (!snapshot || !terms)
+  const policy = signedEvaluationPolicy(snapshot, milestone.sequence);
+  if (!snapshot || !terms || !policy)
+    throw new ConflictException("SIGNED_FACTS_UNAVAILABLE");
+  const { autoReleaseAllowed, ...milestonePolicy } = policy;
+  const sealedAt = new Date(snapshot.document.sealedAt);
+  if (Number.isNaN(sealedAt.getTime()))
     throw new ConflictException("SIGNED_FACTS_UNAVAILABLE");
   const events: FactEvent[] = [];
   const context = { contractId: contract.id, milestoneId: milestone.id };
@@ -225,12 +231,6 @@ export function evaluationFacts(
     (a, b) =>
       a.occurredAt.localeCompare(b.occurredAt) || a.id.localeCompare(b.id),
   );
-  const approvalQuorum = terms.approvalRoles.length;
-  const requiredCondition = [
-    ...terms.requiredEvents.map((type) => `EVENT:${type}`),
-    ...(approvalQuorum ? [`APPROVAL_QUORUM:${approvalQuorum}`] : []),
-    "NO_OPEN_DISPUTE",
-  ].join(" AND ");
   return {
     schema: "SCW_MILESTONE_FACTS_V1",
     dryRun: !!simulation,
@@ -238,9 +238,8 @@ export function evaluationFacts(
     contract: {
       id: contract.id,
       valueVnd: contract.valueVnd,
-      signedOn: businessDate(new Date(signedAt)),
-      autoReleaseAllowed:
-        snapshot.contract.approvalPolicy === "AUTO_IF_ALL_CONDITIONS",
+      signedOn: businessDate(sealedAt),
+      autoReleaseAllowed,
       buyerId: contract.buyerId,
       supplierId: contract.supplierId,
     },
@@ -248,18 +247,12 @@ export function evaluationFacts(
       id: milestone.id,
       sequence: terms.sequence,
       type: terms.type,
-      ruleScope: `${snapshot.ruleSet.id}:${terms.type}`,
+      ...milestonePolicy,
       due: milestone.dueDate ?? terms.due,
       percent: terms.percent,
       plannedVnd: terms.plannedVnd,
       requiredEvents: terms.requiredEvents,
-      requiredCondition,
-      conditionLogic: "ALL",
-      invoiceRequired: terms.requiredEvents.includes("INVOICE"),
-      approvalRequired: approvalQuorum > 0,
-      approvalQuorum,
       approvalRoles: terms.approvalRoles,
-      holdOnOpenDispute: true,
       latePenalty: terms.latePenalty ?? false,
       graceDays: terms.graceDays ?? 0,
       penaltyRatePct: terms.penaltyRatePct ?? "0",
@@ -323,6 +316,11 @@ export class MilestoneEvaluationService implements OnModuleDestroy {
       actor,
       id,
     );
+    if (
+      contract.origin === "APP" &&
+      !signedEvaluationPolicy(contract.snapshot, milestone.sequence)
+    )
+      throw new ConflictException("SIGNED_FACTS_UNAVAILABLE");
     if (locked.has(milestone.status) && milestone.decision)
       return milestone.decision;
     const events = (await this.repository.list(EVENTS)) as StoredEvent[];

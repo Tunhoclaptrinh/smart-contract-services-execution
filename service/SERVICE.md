@@ -39,6 +39,7 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 | `executions/milestone-actions.service.ts` | Kiểm bên nộp, vai trò duyệt, hóa đơn, tranh chấp và ghi sự kiện mốc cùng audit và outbox |
 | `executions/business-date.ts` | Ngày nghiệp vụ theo múi giờ Việt Nam |
 | `executions/milestone-evaluation.ts` | Gói dữ kiện, chấm thử, chấm lại và áp dụng kết quả đúng phiên bản |
+| `executions/signed-evaluation-policy.ts` | Kiểm tra chính sách tường minh trước khi chấm hoặc giữ mốc để chi |
 | `executions/acceptance.ts` | Đề nghị nghiệm thu, thời hạn trả lời và trả lại có lý do |
 | `executions/contract-lifecycle.ts` | Hiệu lực phụ lục và biên bản thanh lý hai bên |
 | `executions/lifecycle.controller.ts`, `lifecycle.dto.ts` | API đọc và ghi nghiệp vụ vòng đời |
@@ -170,6 +171,11 @@ Kiểm tra điều kiện chi đọc trạng thái đã lưu. Theo nghiệp vụ
 (`ELIGIBLE_FOR_PAYMENT`) lẫn PENALTY (`PAID_WITH_PENALTY`) đều có thể lập lệnh nếu hợp đồng
 còn hiệu lực và không có điều kiện chặn nghiệp vụ. Payment cần tiếp tục khoá mốc và đối chiếu quyết
 định trong S4. API chỉ trả mã mốc, mã hợp đồng, trạng thái và cờ `eligible`.
+Mốc `APP` thiếu chính sách chấm trả `eligible: false`. Khi đọc mốc qua `GET /milestones/{id}`
+hoặc danh sách mốc trong chi tiết hợp đồng, `evaluation` được trả nếu phiên bản quyết định trùng
+phiên bản mốc. Với quyết định đã lưu từ Decision, tham chiếu nằm ở
+`evaluation.evaluationId`, `evaluation.decisionSha256` và `evaluation.amounts.payableVnd`.
+Các bản ghi cũ hoặc Data Pack có thể thiếu mã và mã băm.
 
 Payment dùng `ServiceClient` với `EXECUTION_URL` hiện có trong Compose và chuyển JWT người gọi.
 Khi execution trả `eligible: false`, payment trả `409 MILESTONE_NOT_ELIGIBLE`. Các lỗi quyền và
@@ -195,12 +201,17 @@ nghiệm thu, phụ lục và thanh lý này.
 
 Kiểm thử F1 dùng Decision trả 503 với 5 lần nộp chứng từ độc lập. Execution nhận 5/5
 yêu cầu HTTP 201, p95 49,3 ms. Cả 5 mốc đã xác minh và chờ chấm trong lúc lỗi. Lượt chạy
-cục bộ chấm lại đủ 5 mốc sau khoảng 10,4 giây kể từ khi Decision trả lời được.
+cục bộ chấm lại đủ 5 mốc sau khoảng 10,4 giây kể từ khi Decision trả lời được. Bộ test hiện
+dùng fixture có chính sách tường minh để kiểm tra nhánh phục hồi.
 
-Đối với hợp đồng ký trong app, Execution gửi `SCW_MILESTONE_FACTS_V1` qua API nội bộ của
-Decision. Phạm vi luật lấy từ bộ luật và loại mốc trong gói ký. Yêu cầu hóa đơn và số phiếu
-duyệt lấy từ danh sách sự kiện bắt buộc và vai trò duyệt của mốc. Job so phiên bản trước
-khi cập nhật mốc và bỏ qua các mốc đã khóa. Bản ghi quyết định của Data Pack vẫn lấy từ lần nhập.
+Execution lấy `signedOn` từ `document.sealedAt` của Signing và đổi sang ngày
+`Asia/Ho_Chi_Minh`. Gói ký v1 hiện thiếu `autoReleaseAllowed` ở cấp hợp đồng và
+`ruleScope`, `requiredCondition`, `conditionLogic`, `invoiceRequired`, `approvalRequired`,
+`approvalQuorum`, `holdOnOpenDispute` ở cấp mốc. Các trường này cần được cung cấp tường minh
+từ chính sách đã ký khi hợp đồng gói ký được cập nhật. Gói thiếu trường vẫn nhập được để theo dõi
+nghiệp vụ, nhưng adapter trả `SIGNED_FACTS_UNAVAILABLE` trước khi gọi Decision. Lần giữ mới cho mốc
+`APP` thiếu chính sách trả `DECISION_CHANGED`, kể cả khi có quyết định cũ. Job so phiên bản trước khi
+cập nhật mốc. Bản ghi quyết định Data Pack vẫn lấy từ lần nhập.
 
 Ngoại lệ BR-19 ghi đề xuất và quyết định thành hai sự kiện bất biến. Một chứng từ chỉ có một đề xuất mở.
 Chủ hợp đồng chọn chứng từ lịch sử bị đánh dấu sai thẩm quyền hoặc bất thường. Kiểm soát viên bên mua

@@ -10,6 +10,8 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 - Thêm đề nghị nghiệm thu, phụ lục thay đổi lịch và biên bản thanh lý.
 - Thêm giữ, đối soát, xác nhận, mở khóa mốc và cập nhật mốc khi Payment báo chi thành công.
 
+- Lấy ngày ký gửi Decision từ thời điểm niêm phong của Signing. Chặn chấm và giữ mốc từ gói ký thiếu chính sách chấm tường minh.
+
 - Gắn tệp chứng từ từ Signing, ghi kết quả xác minh vào lịch sử chỉ thêm và mở lại điều kiện khi xác minh thất bại.
 - Chạy Decision trên dữ liệu mốc từ hợp đồng đã ký, cung cấp kết quả xem trước khi duyệt và số tiền sau khi chấm.
 

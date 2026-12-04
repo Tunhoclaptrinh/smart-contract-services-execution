@@ -503,6 +503,7 @@ paths:
       description: >-
         Chỉ bên mua trong phạm vi hợp đồng được đọc. Trả eligible=true khi hợp đồng ACTIVE,
         mốc đã được đánh giá RELEASE hoặc PENALTY và không có điều kiện chặn ngoài lập lệnh chi.
+        Với mốc APP, trả eligible=false khi thiếu trường chính sách chấm từ gói ký.
         Đây là kết quả đọc hiện tại, bước khoá mốc và đối chiếu quyết định vẫn thuộc saga S4.
       responses:
         "200":

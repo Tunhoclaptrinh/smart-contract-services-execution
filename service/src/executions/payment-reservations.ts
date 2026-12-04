@@ -18,6 +18,7 @@ import {
 import { CONTRACTS, type ContractRecord } from "./contracts";
 import { canSee } from "./executions.service";
 import { MILESTONES, type MilestoneRecord } from "./milestones";
+import { signedEvaluationPolicy } from "./signed-evaluation-policy";
 
 export const PAYMENT_RESERVATIONS = "payment-reservations";
 export interface DecisionReference {
@@ -144,6 +145,8 @@ export class PaymentReservationsService {
           throw new ConflictException("MILESTONE_NOT_ELIGIBLE");
         const result = milestone.decision;
         if (
+          (contract.origin === "APP" &&
+            !signedEvaluationPolicy(contract.snapshot, milestone.sequence)) ||
           !result?.persisted ||
           milestone.decisionVersion !== milestone.version ||
           !["RELEASE", "PENALTY"].includes(result.decision) ||

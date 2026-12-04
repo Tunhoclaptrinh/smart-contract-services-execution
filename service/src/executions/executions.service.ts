@@ -26,6 +26,7 @@ import {
   type MilestoneRecord,
 } from "./milestones";
 import { taskInbox } from "./tasks";
+import { signedEvaluationPolicy } from "./signed-evaluation-policy";
 import type { AcceptanceRequest } from "./acceptance";
 
 const contractList: ListSpec<ReturnType<typeof contractRow>> = {
@@ -155,6 +156,8 @@ export class ExecutionsService {
       status,
       eligible:
         contract.lifecycle === "ACTIVE" &&
+        (contract.origin !== "APP" ||
+          !!signedEvaluationPolicy(contract.snapshot, milestone.sequence)) &&
         (status === "ELIGIBLE_FOR_PAYMENT" || status === "PAID_WITH_PENALTY") &&
         !pending.some(
           ({ state, kind }) => state === "BLOCKING" && kind !== "PAYMENT",
