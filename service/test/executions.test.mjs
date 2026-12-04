@@ -1013,6 +1013,49 @@ test("enforces two-person exception decisions and keeps the original evidence in
   const original = await read(path, buyer);
   assert.equal(original.canPropose, true);
   assert.equal(original.candidates[0].id, eventId);
+  const queue = "/exceptions?search=TV4-EXCEPTION-DEMO";
+  const firstPage = await read(queue + "&state=OPEN&limit=1", buyer);
+  assert.equal(firstPage.total, 2);
+  assert.equal(firstPage.totalPages, 2);
+  assert.equal(firstPage.items[0].milestone.id, milestoneId);
+  assert.equal(firstPage.items[0].milestone.plannedVnd, "1000000");
+  assert.equal(firstPage.items[0].contract.id, "TV4-EXCEPTION-DEMO");
+  assert.equal(firstPage.items[0].reasonCode, "UNAUTHORIZED_EVENT");
+  assert.equal(firstPage.items[0].evaluation, null);
+  assert.deepEqual(firstPage.items[0].candidates, original.candidates);
+  assert.equal(
+    (await read(queue + "&page=2&limit=1", controller)).items[0].milestone.id,
+    "TV4-EXCEPTION-DEMO:2",
+  );
+  await assertProblem(
+    await get("/exceptions", undefined),
+    401,
+    "AUTHENTICATION_REQUIRED",
+  );
+  await assertProblem(
+    await get("/exceptions", supplier),
+    403,
+    "PERMISSION_DENIED",
+  );
+  await assertProblem(
+    await get("/exceptions?state=APPROVED", buyer),
+    400,
+    "INVALID_OPTION:state",
+  );
+  await assertProblem(
+    await get("/exceptions?limit=101", buyer),
+    400,
+    "INVALID_NUMBER:limit",
+  );
+  for (const actor of [
+    { ...controller, organizationId: "B999" },
+    { ...buyer, id: "u-unassigned-owner" },
+  ]) {
+    const hidden = await read(queue, actor);
+    assert.deepEqual(hidden.items, []);
+    assert.deepEqual(hidden.facets.state, []);
+    assert.equal(hidden.scopeTotal, 0);
+  }
   await assertProblem(await get(path, supplier), 403, "PERMISSION_DENIED");
   await assertProblem(
     await post(path, buyer, {
@@ -1025,6 +1068,15 @@ test("enforces two-person exception decisions and keeps the original evidence in
   const proposed = await post(path, buyer, { eventId, reason: "Wrong party" });
   assert.equal(proposed.status, 201);
   const proposal = (await proposed.json()).data;
+  const proposedRows = await read(queue + "&state=PROPOSED", controller);
+  assert.equal(proposedRows.total, 1);
+  assert.equal(proposedRows.items[0].requests[0].id, proposal.id);
+  assert.equal(proposedRows.items[0].canDecide, true);
+  assert.deepEqual(proposedRows.items[0].candidates, []);
+  assert.equal(
+    proposedRows.facets.state.find(({ value }) => value === "PROPOSED").count,
+    1,
+  );
   const inbox = await read("/tasks", controller);
   assert.ok(
     inbox.items.some(
@@ -1105,6 +1157,10 @@ test("enforces two-person exception decisions and keeps the original evidence in
     "APPROVED",
   );
   assert.deepEqual(workspace.candidates, []);
+  const decidedRows = await read(queue + "&state=DECIDED", controller);
+  assert.equal(decidedRows.total, 1);
+  assert.deepEqual(decidedRows.items[0].requests, workspace.requests);
+  assert.equal(decidedRows.items[0].state, "DECIDED");
   const finalMilestone = await read(milestone, buyer);
   assert.equal(finalMilestone.status, "WAITING_EVIDENCE");
   assert.ok(

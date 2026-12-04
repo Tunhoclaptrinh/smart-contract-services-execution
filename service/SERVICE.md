@@ -145,6 +145,7 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `POST /milestones/{id}/rejections` (đã triển khai) | vai trò duyệt bên mua | 409 `ALREADY_VOTED`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/disputes`, `POST /disputes/{id}/resolution` (đã triển khai) | mở theo bên, xử lý do chủ hợp đồng hoặc pháp chế bên mua | 409 `DISPUTE_ALREADY_OPEN`, `DISPUTE_NOT_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
 | `GET /milestones/{id}/exceptions` (đã triển khai) | `exceptions:read` và trong phạm vi hợp đồng | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
+| `GET /exceptions` (đã triển khai) | `exceptions:read`, cùng phạm vi hợp đồng như chi tiết mốc | Một dòng mỗi mốc. Hỗ trợ `page`, `limit`, `state`, `search`; 400 sai tham số, 401 thiếu đăng nhập, 403 thiếu quyền |
 | `POST /milestones/{id}/exceptions` (đã triển khai) | chủ hợp đồng bên mua | 400 `EVENT_NOT_VOIDABLE`, 409 `EXCEPTION_ALREADY_OPEN` |
 | `POST /exceptions/{id}/decision` (đã triển khai) | kiểm soát viên bên mua, khác người đề xuất | 403 `BUYER_ONLY`, 409 `SELF_APPROVAL_FORBIDDEN`, `EXCEPTION_ALREADY_DECIDED` |
 | `GET /tasks` (đã triển khai) | `tasks:read` và trong phạm vi hợp đồng | 400 `INVALID_NUMBER:limit` |
@@ -207,6 +208,12 @@ duyệt hoặc trả lại. Khi duyệt, giữ sự kiện gốc để truy vế
 mốc còn thiếu chứng từ hợp lệ, trạng thái trở về chờ nộp. Quyết định ngoại lệ của Data Pack cập nhật
 điều kiện trong Execution. API đọc vẫn trả được danh sách chứng từ đã vô hiệu
 qua hồ sơ có trạng thái `APPROVED`. Đề xuất đang chờ duyệt vào nhóm **Đến lượt tôi** của kiểm soát viên bên mua (`DECIDE_EXCEPTION`) và rời hộp việc sau khi có quyết định.
+
+Bảng TV6 đọc `GET /exceptions` trực tiếp, không cần tra mã mốc trước. API trả thông tin hợp đồng,
+mốc và tiền dự kiến theo đồng, chứng từ đủ điều kiện, lịch sử đề xuất và quyết định. Ba nhóm
+`OPEN`, `PROPOSED`, `DECIDED` dùng cùng logic của hàng đợi CodeCash. Khi lần nhập lịch sử không
+lưu bản chấm thì `evaluation` là `null`; cột Lý do dùng `reasonCode` nếu xác định được từ điều kiện
+chặn đã lưu. Phân trang, tổng số và thống kê theo trạng thái đều tính trong phạm vi người gọi.
 
 Đặt `EXECUTION_EXCEPTION_DEMO=true` trong cấu hình execution local để tạo hợp đồng riêng
 `TV4-EXCEPTION-DEMO` với hai mốc. Tắt mặc định. Việc khởi động lại không đặt lại hồ sơ đã test.

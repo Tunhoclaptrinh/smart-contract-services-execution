@@ -13,9 +13,11 @@ import {
   newEvent,
   OUTBOX,
   Repository,
+  runList,
   ServiceClient,
   type Actor,
   type EventEnvelope,
+  type ListSpec,
   type RecordEntity,
 } from "@sc/nest-common";
 import type { EventBus } from "@sc/nest-common";
@@ -29,6 +31,7 @@ import {
 import {
   ACCEPTANCE_REQUESTS,
   CONTRACTS,
+  contractRow,
   type ContractRecord,
 } from "./contracts";
 import { EVENTS, type DataPackEvent } from "./datapack-event";
@@ -38,12 +41,14 @@ import type {
   DisputeResolution,
   EvidenceInput,
   ExceptionDecisionInput,
+  ExceptionListQuery,
   ExceptionProposalInput,
   Invoice,
 } from "./milestone-action.dto";
 import {
   initializeImportedConditions,
   MILESTONES,
+  milestoneRow,
   type MilestoneRecord,
 } from "./milestones";
 
@@ -205,6 +210,107 @@ function isMilestoneLocked(
     ].includes(milestone.status)
   );
 }
+
+function exceptionWorkspace(
+  actor: Actor,
+  milestone: MilestoneRecord,
+  contract: ContractRecord,
+  events: StoredEvent[],
+) {
+  const requests = exceptionRequests(events, milestone.id);
+  const requested = new Set(
+    requests
+      .filter(({ status }) => status !== "REJECTED")
+      .map(({ eventId }) => eventId),
+  );
+  const candidates = events.flatMap((event) =>
+    isExceptionCandidate(event, milestone, contract) && !requested.has(event.id)
+      ? [
+          {
+            id: event.id,
+            eventType: event.eventType,
+            documentId: event.documentId,
+          },
+        ]
+      : [],
+  );
+  const canAct =
+    !isMilestoneLocked(milestone, contract) &&
+    actor.organizationId === contract.buyerId;
+  return {
+    requests,
+    candidates,
+    canPropose: canAct && actor.role === "CONTRACT_OWNER",
+    canDecide: canAct && actor.role === "ADMIN_AUDITOR",
+  };
+}
+
+function exceptionQueueRow(
+  actor: Actor,
+  milestone: MilestoneRecord,
+  contract: ContractRecord,
+  events: StoredEvent[],
+) {
+  const workspace = exceptionWorkspace(actor, milestone, contract, events);
+  const milestoneView = milestoneRow(milestone);
+  const evaluation = milestoneView.evaluation ?? null;
+  const blocking = milestone.pending.filter(
+    ({ state }) => state === "BLOCKING",
+  );
+  const unresolved =
+    contract.origin === "DATA_PACK" &&
+    blocking.some(
+      ({ kind, key }) => kind === "DATA_ISSUE" && key === "DATA_ISSUE",
+    );
+  const unauthorized = blocking.some(({ kind }) => kind === "UNAUTHORIZED");
+  const reasonCode =
+    evaluation?.reasonCode ??
+    (unauthorized
+      ? "UNAUTHORIZED_EVENT"
+      : unresolved
+        ? "UNRESOLVED_CONDITION"
+        : null);
+  if (
+    !workspace.requests.length &&
+    !workspace.candidates.length &&
+    reasonCode !== "UNAUTHORIZED_EVENT" &&
+    reasonCode !== "UNRESOLVED_CONDITION"
+  )
+    return null;
+  const state = workspace.requests.some(({ status }) => status === "PROPOSED")
+    ? "PROPOSED"
+    : workspace.requests.length && !workspace.candidates.length
+      ? "DECIDED"
+      : "OPEN";
+  return {
+    contract: contractRow(contract),
+    milestone: milestoneView,
+    evaluation,
+    reasonCode,
+    state,
+    ...workspace,
+  };
+}
+
+type ExceptionQueueRow = NonNullable<ReturnType<typeof exceptionQueueRow>>;
+const exceptionList: ListSpec<ExceptionQueueRow> = {
+  fields: {
+    milestone: { value: (row) => row.milestone.id, sort: true },
+    state: { value: (row) => row.state, filter: "eq", facet: true },
+  },
+  defaultSort: { by: "milestone", order: "asc" },
+  search: ({ contract, milestone, requests, candidates }) => [
+    contract.id,
+    contract.code,
+    contract.title,
+    contract.buyer.name,
+    contract.supplier.name,
+    milestone.id,
+    milestone.name,
+    ...requests.flatMap(({ id, eventId }) => [id, eventId]),
+    ...candidates.flatMap(({ id, documentId }) => [id, documentId]),
+  ],
+};
 
 function applyApprovedException(
   targetEventId: string,
@@ -896,39 +1002,64 @@ export class MilestoneActionsService {
     });
   }
 
+  async listExceptionQueue(actor: Actor, query: ExceptionListQuery) {
+    const [contracts, milestones, events] = await Promise.all([
+      this.repository.list(CONTRACTS) as Promise<ContractRecord[]>,
+      this.repository.list(MILESTONES) as Promise<MilestoneRecord[]>,
+      this.repository.list(EVENTS) as Promise<StoredEvent[]>,
+    ]);
+    const visibleContracts = new Map(
+      contracts
+        .filter((contract) => canSee(contract, actor))
+        .map((contract) => [contract.id, contract]),
+    );
+    const visibleMilestones = new Map(
+      milestones
+        .filter(({ contractId }) => visibleContracts.has(contractId))
+        .map((milestone) => [milestone.id, milestone]),
+    );
+    const eventsByMilestone = new Map<string, StoredEvent[]>();
+    for (const event of events) {
+      if (
+        visibleMilestones.get(event.milestoneId)?.contractId !==
+        event.contractId
+      )
+        continue;
+      const group = eventsByMilestone.get(event.milestoneId);
+      if (group) group.push(event);
+      else eventsByMilestone.set(event.milestoneId, [event]);
+    }
+    const rows: ExceptionQueueRow[] = [];
+    for (const milestone of visibleMilestones.values()) {
+      const contract = visibleContracts.get(milestone.contractId)!;
+      initializeImportedConditions(milestone, contract.snapshot);
+      const row = exceptionQueueRow(
+        actor,
+        milestone,
+        contract,
+        eventsByMilestone.get(milestone.id) ?? [],
+      );
+      if (row) rows.push(row);
+    }
+    return runList(
+      rows,
+      {
+        page: query.page,
+        limit: query.limit ?? 20,
+        search: query.search,
+        filters: query.state ? { state: [query.state] } : undefined,
+      },
+      exceptionList,
+    );
+  }
+
   async listExceptions(actor: Actor, id: string) {
     const { milestone, contract } = await this.executions.readMilestone(
       actor,
       id,
     );
     const events = (await this.repository.list(EVENTS)) as StoredEvent[];
-    const requests = exceptionRequests(events, id);
-    const requested = new Set(
-      requests
-        .filter(({ status }) => status !== "REJECTED")
-        .map(({ eventId }) => eventId),
-    );
-    const candidates = events.flatMap((event) =>
-      isExceptionCandidate(event, milestone, contract) &&
-      !requested.has(event.id)
-        ? [
-            {
-              id: event.id,
-              eventType: event.eventType,
-              documentId: event.documentId,
-            },
-          ]
-        : [],
-    );
-    const canAct =
-      !isMilestoneLocked(milestone, contract) &&
-      actor.organizationId === contract.buyerId;
-    return {
-      requests,
-      candidates,
-      canPropose: canAct && actor.role === "CONTRACT_OWNER",
-      canDecide: canAct && actor.role === "ADMIN_AUDITOR",
-    };
+    return exceptionWorkspace(actor, milestone, contract, events);
   }
 
   proposeException(actor: Actor, id: string, input: ExceptionProposalInput) {

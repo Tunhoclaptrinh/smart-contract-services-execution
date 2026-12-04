@@ -5,6 +5,8 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Thêm `GET /exceptions` cho bảng tổng hợp TV6, lọc theo phạm vi hợp đồng của người gọi và giữ lịch sử xử lý.
+
 - Thêm đề nghị nghiệm thu, phụ lục thay đổi lịch và biên bản thanh lý.
 - Thêm giữ, đối soát, xác nhận, mở khóa mốc và cập nhật mốc khi Payment báo chi thành công.
 
