@@ -1189,6 +1189,59 @@ async function lifecycleFixture(id, events = ["ACCEPTANCE"], auto = false) {
   return pkg;
 }
 
+function withEvaluationPolicy(contract) {
+  const snapshot = structuredClone(contract.snapshot);
+  snapshot.contract.autoReleaseAllowed = false;
+  Object.assign(snapshot.milestones[0], {
+    ruleScope: "R_GOODS_STD:DELIVERY",
+    requiredCondition: "EVENT:DELIVERY AND NO_OPEN_DISPUTE",
+    conditionLogic: "ALL",
+    invoiceRequired: false,
+    approvalRequired: false,
+    approvalQuorum: 0,
+    holdOnOpenDispute: true,
+  });
+  return { ...contract, snapshot };
+}
+
+async function storeEvaluationPolicy(id) {
+  await app.get(Repository).mutate("contracts", (rows) => {
+    const index = rows.findIndex((row) => row.id === id);
+    rows[index] = withEvaluationPolicy(rows[index]);
+  });
+}
+
+test("uses the seal date and requires explicit policy even when invoice and approval lists exist", () => {
+  const snapshot = signedPackage("APP-EXPLICIT-FACTS");
+  const { id, valueVnd } = snapshot.contract;
+  const contract = {
+    id,
+    valueVnd,
+    buyerId: buyer.organizationId,
+    supplierId: supplier.organizationId,
+    snapshot,
+  };
+  const milestone = { id: id + ":1", sequence: 1 };
+  snapshot.document.sealedAt = "2026-08-28T17:00:00Z";
+  snapshot.milestones[0].requiredEvents.push("INVOICE");
+  assert.throws(
+    () => evaluationFacts(contract, milestone, []),
+    /SIGNED_FACTS_UNAVAILABLE/,
+  );
+
+  const explicit = withEvaluationPolicy(contract);
+  const facts = evaluationFacts(explicit, milestone, []);
+  assert.equal(facts.contract.signedOn, "2026-08-29");
+  assert.equal(facts.milestone.invoiceRequired, false);
+  assert.equal(facts.milestone.approvalRequired, false);
+  assert.equal(facts.milestone.approvalQuorum, 0);
+  delete explicit.snapshot.milestones[0].invoiceRequired;
+  assert.throws(
+    () => evaluationFacts(explicit, milestone, []),
+    /SIGNED_FACTS_UNAVAILABLE/,
+  );
+});
+
 test("tracks acceptance requests and applies the request time only when the buyer's evidence verifies", async () => {
   const id = "APP-ACCEPTANCE";
   await lifecycleFixture(id);
@@ -1295,7 +1348,7 @@ test("tracks acceptance requests and applies the request time only when the buye
       (row) => row.id === id + ":1",
     );
     const facts = evaluationFacts(
-      contract,
+      withEvaluationPolicy(contract),
       milestone,
       await repo.list("events"),
     );
@@ -1386,7 +1439,8 @@ test("applies accepted amendments to the engine schedule and preserves the signe
   );
   assert.equal(contract.snapshot.milestones[0].due, pkg.milestones[0].due);
   assert.equal(
-    evaluationFacts(contract, milestone, []).milestone.due,
+    evaluationFacts(withEvaluationPolicy(contract), milestone, []).milestone
+      .due,
     "2027-03-01",
   );
 });
@@ -1444,6 +1498,20 @@ test("reserves once, cancels exactly that reservation, settles a confirmed order
     (await request(reserve(firstId), lifecycleFinance, "PUT", decision)).code,
     "PAYMENT_SERVICE_REQUIRED",
   );
+  assert.equal(
+    (await request(`${path}/payment-eligibility`, lifecycleFinance)).data
+      .eligible,
+    false,
+  );
+  assert.equal(
+    (await request(reserve(firstId), lifecycleFinance, "PUT", decision, auth))
+      .code,
+    "DECISION_CHANGED",
+  );
+  await storeEvaluationPolicy(id);
+  const detail = (await request(path, lifecycleFinance)).data;
+  assert.equal(detail.evaluation.evaluationId, decision.evaluationId);
+  assert.equal(detail.evaluation.decisionSha256, decision.decisionSha256);
   assert.equal(
     (
       await request(
@@ -1680,6 +1748,7 @@ test(
     for (let count = 1; count <= 5; count++) {
       const contractId = `APP-F1-${count}`;
       await lifecycleFixture(contractId, ["DELIVERY"], true);
+      await storeEvaluationPolicy(contractId);
       const milestoneId = contractId + ":1";
       const documentId = randomUUID();
       const sha256 = createHash("sha256").update(milestoneId).digest("hex");

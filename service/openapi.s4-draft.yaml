@@ -28,7 +28,8 @@ paths:
         hiện hành. Kiểm tra, giữ mốc, lưu trạng thái trước đó và cập nhật PAYMENT_REQUESTED
         cùng giao dịch. Chỉ có một lần giữ đang hiệu lực trên mỗi mốc. Trong thời gian giữ, chặn
         thao tác chứng từ, tranh chấp và cập nhật kết quả chấm có thể làm thay đổi điều kiện chi.
-        Sau khi giữ, Payment đọc lại Decision và đối chiếu trước khi ghi lệnh.
+        Với mốc APP, kiểm tra đủ chính sách chấm tường minh từ gói ký. Sau khi giữ,
+        Payment đọc lại Decision và đối chiếu trước khi ghi lệnh.
       requestBody:
         required: true
         content:
@@ -43,7 +44,9 @@ paths:
         "404":
           { $ref: "./openapi.yaml#/components/responses/MilestoneNotFound" }
         "409":
-          description: MILESTONE_NOT_ELIGIBLE, MILESTONE_LOCKED hoặc DECISION_CHANGED.
+          description: >-
+            MILESTONE_NOT_ELIGIBLE, MILESTONE_LOCKED hoặc DECISION_CHANGED.
+            Mốc APP thiếu chính sách chấm tường minh trả DECISION_CHANGED.
           content:
             application/problem+json:
               schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
@@ -56,7 +59,8 @@ paths:
       operationId: getPaymentReservation
       summary: Tra trạng thái lần giữ mốc để đối soát
       description: >-
-        Tra theo tổ chức bên mua, milestoneId và reservationId. Nếu chưa tìm thấy sau timeout,
+        Payment tra bằng khóa nội bộ, milestoneId và reservationId.
+        Nếu chưa tìm thấy sau timeout,
         Payment có thể gửi lại PUT với cùng reservationId và body. Kết quả chưa tìm thấy chưa
         xác nhận giao dịch trước đó đã thất bại.
       responses:
