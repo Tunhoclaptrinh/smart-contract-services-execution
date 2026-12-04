@@ -23,6 +23,7 @@ import {
   EvidenceBatchInput,
   EvidenceInput,
   ExceptionDecisionInput,
+  ExceptionListQuery,
   ExceptionProposalInput,
   RequiredNote,
 } from "./milestone-action.dto";
@@ -30,6 +31,13 @@ import { MilestoneActionsService } from "./milestone-actions.service";
 import { MilestoneEvaluationService } from "./milestone-evaluation";
 
 const validation = createValidationPipe();
+const validateExceptionQuery = {
+  transform: (query: unknown) =>
+    validation.transform(query, {
+      type: "query",
+      metatype: ExceptionListQuery,
+    }),
+};
 // The explicit metatype also validates bodies when using tsx watch.
 const validateBody = (
   metatype:
@@ -183,6 +191,15 @@ export class MilestoneActionsController {
     @Body(validateBody(RequiredNote)) input: RequiredNote,
   ) {
     return this.actions.openDispute(actor, id, input.note);
+  }
+
+  @Get("exceptions")
+  @RequirePermission("exceptions:read")
+  listExceptionQueue(
+    @CurrentUser() actor: Actor,
+    @Query(validateExceptionQuery) query: ExceptionListQuery,
+  ) {
+    return this.actions.listExceptionQueue(actor, query);
   }
 
   @Get("milestones/:id/exceptions")

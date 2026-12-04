@@ -7,12 +7,15 @@ import {
   IsBoolean,
   IsISO8601,
   IsIn,
+  IsInt,
   IsNotEmpty,
   IsObject,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   ValidateNested,
 } from "class-validator";
 
@@ -68,6 +71,15 @@ export class ExceptionProposalInput {
 export class ExceptionDecisionInput {
   @IsBoolean() approve!: boolean;
   @IsOptional() @IsString() @MaxLength(2000) note?: string;
+}
+
+export class ExceptionListQuery {
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(100) limit?: number;
+  @IsOptional()
+  @IsIn(["OPEN", "PROPOSED", "DECIDED"])
+  state?: "OPEN" | "PROPOSED" | "DECIDED";
+  @IsOptional() @IsString() @MaxLength(200) search?: string;
 }
 
 export class DisputeResolution extends RequiredNote {

@@ -891,46 +891,7 @@ paths:
                   - $ref: "#/components/schemas/Success"
                   - properties:
                       data:
-                        type: object
-                        required: [requests, candidates, canPropose, canDecide]
-                        properties:
-                          requests:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                id: { type: string }
-                                eventId: { type: string }
-                                reason: { type: string }
-                                status:
-                                  {
-                                    type: string,
-                                    enum: [PROPOSED, APPROVED, REJECTED],
-                                  }
-                                proposedAt: { type: string, format: date-time }
-                                proposedBy:
-                                  type: object
-                                  properties:
-                                    userId: { type: string }
-                                    name: { type: string }
-                                decidedAt:
-                                  { type: [string, "null"], format: date-time }
-                                decidedBy:
-                                  type: [object, "null"]
-                                  properties:
-                                    userId: { type: string }
-                                    name: { type: string }
-                                decisionNote: { type: [string, "null"] }
-                          candidates:
-                            type: array
-                            items:
-                              type: object
-                              properties:
-                                id: { type: string }
-                                eventType: { type: string }
-                                documentId: { type: [string, "null"] }
-                          canPropose: { type: boolean }
-                          canDecide: { type: boolean }
+                        $ref: "#/components/schemas/ExceptionWorkspace"
         "403": { $ref: "#/components/responses/PermissionDenied" }
         "404": { $ref: "#/components/responses/MilestoneNotFound" }
     post:
@@ -967,6 +928,44 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /exceptions:
+    get:
+      operationId: listExceptionQueue
+      x-permission: exceptions:read
+      summary: Danh sách tổng hợp ngoại lệ chứng từ trong phạm vi người gọi
+      description: >
+        Mỗi dòng là một mốc có chứng từ ngoại lệ, có hồ sơ đề xuất hoặc có vướng mắc
+        đã được xác định. Danh sách có cả lịch sử đề xuất đã xử lý, sắp theo mã mốc.
+        Trạng thái PROPOSED có đề xuất đang chờ xử lý. DECIDED có lịch sử xử lý và hết
+        chứng từ đủ điều kiện đề xuất lại. Các mốc ngoại lệ còn lại ở OPEN.
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/Limit"
+        - name: state
+          in: query
+          description: Bỏ trống để lấy cả ba trạng thái.
+          schema: { enum: [OPEN, PROPOSED, DECIDED] }
+        - name: search
+          in: query
+          description: Tìm theo mã, tên hợp đồng, tên các bên, mốc, chứng từ hoặc đề xuất. Bỏ qua dấu và hoa thường.
+          schema: { type: string, maxLength: 200 }
+      responses:
+        "200":
+          description: Phân trang cho bảng TV6 và số lượng theo trạng thái trong phạm vi truy cập.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data: { $ref: "#/components/schemas/ExceptionQueuePage" }
+        "400":
+          description: Tham số lọc hoặc phân trang không hợp lệ.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
   /exceptions/{id}/decision:
     parameters:
       - name: id
@@ -1274,6 +1273,100 @@ components:
         signedBy: { type: string }
         verificationReason: { type: string }
         invoice: { $ref: "#/components/schemas/Invoice" }
+    ExceptionRequest:
+      type: object
+      required:
+        [
+          id,
+          eventId,
+          reason,
+          status,
+          proposedAt,
+          proposedBy,
+          decidedAt,
+          decidedBy,
+          decisionNote,
+        ]
+      properties:
+        id: { type: string }
+        eventId: { type: string }
+        reason: { type: string }
+        status: { enum: [PROPOSED, APPROVED, REJECTED] }
+        proposedAt: { type: string, format: date-time }
+        proposedBy:
+          type: object
+          required: [userId, name]
+          properties:
+            userId: { type: string }
+            name: { type: string }
+        decidedAt: { type: [string, "null"], format: date-time }
+        decidedBy:
+          type: [object, "null"]
+          required: [userId, name]
+          properties:
+            userId: { type: string }
+            name: { type: string }
+        decisionNote: { type: [string, "null"] }
+    ExceptionWorkspace:
+      type: object
+      required: [requests, candidates, canPropose, canDecide]
+      properties:
+        requests:
+          type: array
+          items: { $ref: "#/components/schemas/ExceptionRequest" }
+        candidates:
+          type: array
+          items:
+            type: object
+            required: [id, eventType, documentId]
+            properties:
+              id: { type: string }
+              eventType: { type: string }
+              documentId: { type: [string, "null"] }
+        canPropose: { type: boolean }
+        canDecide: { type: boolean }
+    ExceptionQueuePage:
+      allOf:
+        - $ref: "#/components/schemas/PageInfo"
+        - type: object
+          required: [items, scopeTotal, facets]
+          properties:
+            items:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/ExceptionWorkspace"
+                  - type: object
+                    required:
+                      [contract, milestone, state, reasonCode, evaluation]
+                    properties:
+                      contract: { $ref: "#/components/schemas/Execution" }
+                      milestone: { $ref: "#/components/schemas/Milestone" }
+                      state: { enum: [OPEN, PROPOSED, DECIDED] }
+                      reasonCode:
+                        type: [string, "null"]
+                        description: Mã lý do đã chấm hoặc suy ra từ điều kiện chặn đã lưu. Null nếu không có mã.
+                      evaluation:
+                        oneOf:
+                          - $ref: "#/components/schemas/MilestoneDecision"
+                          - type: "null"
+            scopeTotal:
+              type: integer
+              minimum: 0
+              description: Số mốc ngoại lệ nhìn thấy trước khi áp dụng tìm kiếm hoặc bộ lọc.
+            facets:
+              type: object
+              required: [state]
+              properties:
+                state:
+                  type: array
+                  description: Số mốc theo trạng thái trong toàn bộ phạm vi xem.
+                  items:
+                    type: object
+                    required: [value, count]
+                    properties:
+                      value: { enum: [OPEN, PROPOSED, DECIDED] }
+                      count: { type: integer, minimum: 1 }
     MilestoneDispute:
       type: object
       required: [id, note, openedAt, status, history]
