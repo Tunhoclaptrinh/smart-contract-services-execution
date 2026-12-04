@@ -30,7 +30,9 @@ import { CONTRACTS, type ContractRecord } from "../executions/contracts";
 import { canSee } from "../executions/executions.service";
 import {
   ApprovalInput,
+  EvidenceBatchInput,
   EvidenceInput,
+  RequiredNote,
 } from "../executions/milestone-action.dto";
 import {
   MILESTONES,
@@ -56,7 +58,12 @@ class ExceptionDecisionInput {
 
 const MOCK_ACTIONS = "mock-actions";
 type ActionKind =
-  "EVIDENCE" | "APPROVAL" | "REJECTION" | "DISPUTE" | "EXCEPTION";
+  | "EVIDENCE"
+  | "APPROVAL"
+  | "APPROVAL_INFO_REQUESTED"
+  | "REJECTION"
+  | "DISPUTE"
+  | "EXCEPTION";
 interface MockAction extends RecordEntity {
   kind: ActionKind;
   milestoneId: string;
@@ -172,7 +179,7 @@ type Change = (
   c: ContractRecord,
   rows: MockAction[],
   target?: MockAction,
-) => MockAction;
+) => MockAction | MockAction[];
 
 @Controller()
 export class MockWorkflowController {
@@ -186,53 +193,75 @@ export class MockWorkflowController {
     @Body() body: unknown,
   ) {
     const input = validateMockBody(EvidenceInput, body);
-    return this.change(actor, { id }, (m, c, rows) => {
-      const item = m.pending.find(
-        (condition) =>
-          condition.kind === "EVIDENCE" &&
-          condition.subject === input.eventType,
-      );
-      const allowedSide =
-        actor.role === "SUPPLIER" && actor.organizationId === c.supplierId
-          ? "SUPPLIER"
-          : "BUYER";
-      if (!item || item.side !== allowedSide)
-        throw new ForbiddenException("NOT_AUTHORIZED_PARTY");
+    return this.change(actor, { id }, (m, c, rows) =>
+      this.recordEvidence(actor, input, m, c, rows),
+    );
+  }
+
+  @Post("milestones/:id/evidence/batch")
+  @RequirePermission("evidence:submit")
+  submitEvidenceBatch(
+    @CurrentUser() actor: Actor,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const { items } = validateMockBody(EvidenceBatchInput, body);
+    return this.change(actor, { id }, (m, c, rows) =>
+      items.map((input) => this.recordEvidence(actor, input, m, c, rows)),
+    );
+  }
+
+  private recordEvidence(
+    actor: Actor,
+    input: EvidenceInput,
+    m: MilestoneRecord,
+    c: ContractRecord,
+    rows: MockAction[],
+  ) {
+    const item = m.pending.find(
+      (condition) =>
+        condition.kind === "EVIDENCE" && condition.subject === input.eventType,
+    );
+    const allowedSide =
+      actor.role === "SUPPLIER" && actor.organizationId === c.supplierId
+        ? "SUPPLIER"
+        : "BUYER";
+    if (!item || item.side !== allowedSide)
+      throw new ForbiddenException("NOT_AUTHORIZED_PARTY");
+    if (
+      item.state === "DONE" ||
+      rows.some(
+        (row) =>
+          row.milestoneId === m.id &&
+          row.kind === "EVIDENCE" &&
+          row.status !== "VOID" &&
+          row.sha256 === input.sha256,
+      )
+    ) {
+      throw new ConflictException("DUPLICATE_EVIDENCE");
+    }
+    if (input.eventType === "INVOICE") {
+      const invoice = input.invoice;
       if (
-        item.state === "DONE" ||
-        rows.some(
-          (row) =>
-            row.milestoneId === id &&
-            row.kind === "EVIDENCE" &&
-            row.status !== "VOID" &&
-            row.sha256 === input.sha256,
-        )
+        !invoice ||
+        BigInt(invoice.netVnd) + BigInt(invoice.vatVnd) !==
+          BigInt(invoice.amountVnd)
       ) {
-        throw new ConflictException("DUPLICATE_EVIDENCE");
+        throw new UnprocessableEntityException("INVOICE_INVALID");
       }
-      if (input.eventType === "INVOICE") {
-        const invoice = input.invoice;
-        if (
-          !invoice ||
-          BigInt(invoice.netVnd) + BigInt(invoice.vatVnd) !==
-            BigInt(invoice.amountVnd)
-        ) {
-          throw new UnprocessableEntityException("INVOICE_INVALID");
-        }
-        if (BigInt(invoice.amountVnd) !== BigInt(m.plannedVnd))
-          throw new UnprocessableEntityException("INVOICE_AMOUNT_MISMATCH");
-      }
-      item.state = "DONE";
-      updateMockStatus(m);
-      return this.add(
-        rows,
-        record("EVIDENCE", id, actor.id, {
-          value: input,
-          sha256: input.sha256,
-          conditionKey: item.key,
-        }),
-      );
-    });
+      if (BigInt(invoice.amountVnd) !== BigInt(m.plannedVnd))
+        throw new UnprocessableEntityException("INVOICE_AMOUNT_MISMATCH");
+    }
+    item.state = "DONE";
+    updateMockStatus(m);
+    return this.add(
+      rows,
+      record("EVIDENCE", m.id, actor.id, {
+        value: input,
+        sha256: input.sha256,
+        conditionKey: item.key,
+      }),
+    );
   }
 
   @Post("milestones/:id/approvals")
@@ -257,6 +286,24 @@ export class MockWorkflowController {
       item.state = "DONE";
       updateMockStatus(m);
       return this.add(rows, record("APPROVAL", id, actor.id, { value: input }));
+    });
+  }
+
+  @Post("milestones/:id/approval-info-requests")
+  @RequirePermission("approvals:vote")
+  requestApprovalInfo(
+    @CurrentUser() actor: Actor,
+    @Param("id") id: string,
+    @Body() body: unknown,
+  ) {
+    const input = validateMockBody(RequiredNote, body);
+    return this.change(actor, { id }, (_m, contract, rows) => {
+      if (actor.organizationId !== contract.buyerId)
+        throw new ForbiddenException("ROLE_NOT_REQUIRED");
+      return this.add(
+        rows,
+        record("APPROVAL_INFO_REQUESTED", id, actor.id, { value: input }),
+      );
     });
   }
 
@@ -452,6 +499,8 @@ export class MockWorkflowController {
         const action = apply(m, c, rows, target);
         m.updatedAt = new Date().toISOString();
         m.version++;
+        if (Array.isArray(action))
+          return { ids: action.map(({ id }) => id), milestoneId: m.id };
         return {
           id: action.id,
           milestoneId: m.id,

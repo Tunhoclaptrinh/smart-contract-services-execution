@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import { mkdtemp, rm, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,13 @@ import { ContractImportsService } from "../dist/executions/contract-imports.serv
 import { seedDemoContracts } from "../dist/executions/demo.js";
 import { seedDemoExceptions } from "../dist/executions/demo-exceptions.js";
 import { seedDataPack } from "../dist/executions/seed-datapack.js";
+import { PaymentReservationsService } from "../dist/executions/payment-reservations.js";
+import { MilestoneActionsService } from "../dist/executions/milestone-actions.service.js";
+import {
+  MilestoneEvaluationService,
+  evaluationFacts,
+} from "../dist/executions/milestone-evaluation.js";
+import { setTimeout as delay } from "node:timers/promises";
 
 let app;
 let dataDir;
@@ -52,6 +60,15 @@ after(async () => {
 
 const buyer = { id: "u-owner", organizationId: "B010", role: "CONTRACT_OWNER" };
 const supplier = { id: "u-supplier", organizationId: "S015", role: "SUPPLIER" };
+
+async function request(path, actor, method = "GET", body, headers = {}) {
+  const response = await get(path, actor, {
+    method,
+    headers: { "content-type": "application/json", ...headers },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  return { status: response.status, ...(await response.json()) };
+}
 
 function get(path, actor, options = {}) {
   const headers = actor
@@ -561,6 +578,24 @@ test("records evidence and invoice atomically, then accepts one approval per rol
   );
   await problem(await send("approvals", buyer, {}), 409, "MILESTONE_NOT_READY");
   await problem(
+    await send("approval-info-requests", buyer, { note: " " }),
+    400,
+    "INVALID_MATCHES:note",
+  );
+  const info = await send("approval-info-requests", buyer, {
+    note: "Bổ sung tài liệu giao hàng",
+  });
+  assert.equal(info.status, 201);
+  assert.equal((await info.json()).data.status, "WAITING_EVIDENCE");
+  const history = (await (await get(`${path}/history`, supplier)).json()).data;
+  assert.ok(
+    history.some(
+      (event) =>
+        event.kind === "APPROVAL_INFO_REQUESTED" &&
+        event.note === "Bổ sung tài liệu giao hàng",
+    ),
+  );
+  await problem(
     await send("approvals", supplier, {}),
     403,
     "PERMISSION_DENIED",
@@ -573,16 +608,6 @@ test("records evidence and invoice atomically, then accepts one approval per rol
     400,
     "UNKNOWN_FIELD:organizationId",
   );
-
-  const replies = await Promise.all([
-    send("evidence", supplier, proof),
-    send("evidence", supplier, proof),
-  ]);
-  const accepted = replies.find(({ status }) => status === 201);
-  const replay = replies.find(({ status }) => status === 409);
-  assert.ok(accepted && replay);
-  assert.equal((await accepted.json()).data.status, "WAITING_EVIDENCE");
-  await problem(replay, 409, "DUPLICATE_EVIDENCE");
 
   await problem(
     await send("evidence", supplier, { ...invoice, invoice: undefined }),
@@ -598,21 +623,48 @@ test("records evidence and invoice atomically, then accepts one approval per rol
     "INVOICE_INVALID",
   );
   await problem(
-    await send("evidence", supplier, {
-      ...invoice,
-      invoice: {
-        ...invoice.invoice,
-        netVnd: "100",
-        vatVnd: "0",
-        amountVnd: "100",
-      },
+    await send("evidence/batch", supplier, {
+      items: [
+        proof,
+        {
+          ...invoice,
+          invoice: {
+            ...invoice.invoice,
+            netVnd: "100",
+            vatVnd: "0",
+            amountVnd: "100",
+          },
+        },
+      ],
     }),
     422,
     "INVOICE_AMOUNT_MISMATCH",
   );
-  const submitted = await send("evidence", supplier, invoice);
-  assert.equal(submitted.status, 201, await submitted.clone().text());
-  assert.equal((await submitted.json()).data.status, "WAITING_APPROVAL");
+  assert.deepEqual(
+    (await (await get(`${path}/evidence`, buyer)).json()).data,
+    [],
+  );
+  const before = (await (await get(path, buyer)).json()).data;
+  assert.equal(before.status, "WAITING_EVIDENCE");
+  assert.ok(
+    before.pending.some(
+      ({ subject, state }) =>
+        subject === proof.eventType && state === "BLOCKING",
+    ),
+  );
+  const replies = await Promise.all([
+    send("evidence/batch", supplier, { items: [proof, invoice] }),
+    send("evidence/batch", supplier, { items: [proof, invoice] }),
+  ]);
+  const accepted = replies.find(({ status }) => status === 201);
+  const replay = replies.find(({ status }) => status === 409);
+  assert.ok(accepted && replay);
+  assert.equal((await accepted.json()).data.ids.length, 2);
+  await problem(replay, 409, "DUPLICATE_EVIDENCE");
+  assert.equal(
+    (await (await get(path, buyer)).json()).data.status,
+    "WAITING_APPROVAL",
+  );
   await problem(
     await send(
       "approvals",
@@ -640,6 +692,7 @@ test("records evidence and invoice atomically, then accepts one approval per rol
   );
   assert.deepEqual(events.map(({ kind }) => kind).sort(), [
     "APPROVAL",
+    "APPROVAL_INFO_REQUESTED",
     "EVIDENCE",
     "EVIDENCE",
   ]);
@@ -1101,3 +1154,604 @@ test("enforces two-person exception decisions and keeps the original evidence in
     ),
   );
 });
+
+const officer = { ...buyer, id: "u-officer", role: "LEGAL_REVIEWER" };
+const lifecycleFinance = {
+  ...buyer,
+  id: "u-lifecycle-finance",
+  role: "FINANCE_APPROVER",
+};
+const lifecycleAdmin = {
+  id: "u-admin",
+  organizationId: "OPS",
+  role: "SYSTEM_ADMIN",
+};
+
+async function lifecycleFixture(id, events = ["ACCEPTANCE"], auto = false) {
+  const pkg = signedPackage(id);
+  pkg.members.push(
+    { userId: officer.id, side: "BUYER", duty: "EXECUTOR" },
+    { userId: lifecycleFinance.id, side: "BUYER", duty: "APPROVER" },
+    { userId: supplier.id, side: "SUPPLIER", duty: "EXECUTOR" },
+  );
+  pkg.milestones[0].requiredEvents = events;
+  if (auto) {
+    pkg.contract.approvalPolicy = "AUTO_IF_ALL_CONDITIONS";
+    pkg.milestones[0].approvalRoles = [];
+  }
+  const result = await request(
+    "/contract-imports",
+    lifecycleAdmin,
+    "POST",
+    pkg,
+  );
+  assert.equal(result.status, 201, JSON.stringify(result));
+  return pkg;
+}
+
+test("tracks acceptance requests and applies the request time only when the buyer's evidence verifies", async () => {
+  const id = "APP-ACCEPTANCE";
+  await lifecycleFixture(id);
+  const path = `/milestones/${id}:1`;
+  const acceptance = `${path}/acceptance-requests`;
+  assert.equal((await request(acceptance, supplier)).data.canRequest, true);
+  assert.equal(
+    (await request(acceptance, officer, "POST", {})).code,
+    "CANNOT_REQUEST_ACCEPTANCE",
+  );
+  assert.equal(
+    (await request(acceptance, supplier, "POST", { note: "Check delivery" }))
+      .status,
+    201,
+  );
+  assert.equal(
+    (await request(acceptance, supplier, "POST", {})).code,
+    "ACCEPTANCE_REQUEST_PENDING",
+  );
+  assert.equal(
+    (
+      await request(`${acceptance}/decline`, supplier, "POST", {
+        note: "Wrong party",
+      })
+    ).code,
+    "CANNOT_DECLINE_ACCEPTANCE",
+  );
+  assert.equal(
+    (await request(`${acceptance}/decline`, officer, "POST", {})).code,
+    "NOTE_REQUIRED",
+  );
+  const decline = await request(`${acceptance}/decline`, officer, "POST", {
+    note: "Check again",
+  });
+  assert.equal(decline.data.state, "DECLINED");
+  const reopened = await request(acceptance, supplier, "POST", {});
+  assert.notEqual(reopened.data.id, decline.data.id);
+  const doc = {
+    eventType: "ACCEPTANCE",
+    documentId: randomUUID(),
+    sha256: "a".repeat(64),
+    fileName: "minutes.pdf",
+  };
+  const signing = createServer((_req, res) => {
+    res.setHeader("Content-Type", "application/json");
+    res.end(
+      JSON.stringify({
+        success: true,
+        data: {
+          id: doc.documentId,
+          sha256: doc.sha256,
+          name: doc.fileName,
+          size: 100,
+          mediaType: "application/pdf",
+          contractId: id,
+          evidence: {
+            milestoneId: id + ":1",
+            eventType: "ACCEPTANCE",
+            signerId: officer.id,
+            signerName: officer.id,
+          },
+        },
+      }),
+    );
+  });
+  await new Promise((resolve) => signing.listen(0, "127.0.0.1", resolve));
+  const previousSigning = process.env.SIGNING_URL;
+  process.env.SIGNING_URL = `http://127.0.0.1:${signing.address().port}`;
+  const bus = new MemoryBus();
+  await app.get(MilestoneActionsService).subscribeVerification(bus);
+  try {
+    const submit = await request(`${path}/evidence`, officer, "POST", doc);
+    assert.equal(submit.status, 201, JSON.stringify(submit));
+    assert.equal(
+      (await request(acceptance, officer)).data.requests[0].state,
+      "OPEN",
+    );
+    assert.equal(
+      (
+        await request(`${acceptance}/decline`, officer, "POST", {
+          note: "During verification",
+        })
+      ).code,
+      "EVIDENCE_VERIFYING",
+    );
+    await bus.publish(
+      newEvent({
+        source: "signing",
+        type: "evidence.verified",
+        organizationId: buyer.organizationId,
+        subject: { resource: "documents", id: doc.documentId },
+        data: { evidenceId: submit.data.id, verificationId: randomUUID() },
+      }),
+    );
+    const confirmed = (await request(acceptance, officer)).data.requests[0];
+    assert.equal(confirmed.state, "CONFIRMED");
+    assert.equal(confirmed.decidedBy.id, officer.id);
+    assert.deepEqual(confirmed.eventIds, [submit.data.id]);
+    const repo = app.get(Repository);
+    const contract = (await repo.list("contracts")).find(
+      (row) => row.id === id,
+    );
+    const milestone = (await repo.list("milestones")).find(
+      (row) => row.id === id + ":1",
+    );
+    const facts = evaluationFacts(
+      contract,
+      milestone,
+      await repo.list("events"),
+    );
+    assert.equal(
+      facts.events.find(({ type }) => type === "ACCEPTANCE").occurredAt,
+      reopened.data.requestedAt,
+    );
+    const stored = (await repo.list("events")).find(
+      ({ id }) => id === submit.data.id,
+    );
+    assert.ok(stored.createdAt >= reopened.data.requestedAt);
+  } finally {
+    if (previousSigning === undefined) delete process.env.SIGNING_URL;
+    else process.env.SIGNING_URL = previousSigning;
+    await new Promise((resolve) => signing.close(resolve));
+    await bus.close();
+  }
+});
+
+test("applies accepted amendments to the engine schedule and preserves the signed due date", async () => {
+  const id = "APP-AMENDMENT";
+  const pkg = await lifecycleFixture(id);
+  const path = `/executions/${id}`;
+  const input = {
+    reason: "Update schedule",
+    endDate: "2027-04-01",
+    dueDates: [{ sequence: 1, dueDate: "2027-03-01" }],
+  };
+  assert.equal(
+    (await request(`${path}/amendments`, supplier, "POST", input)).code,
+    "CANNOT_AMEND",
+  );
+  assert.equal(
+    (
+      await request(`${path}/amendments`, buyer, "POST", {
+        ...input,
+        endDate: "2027-02-01",
+      })
+    ).code,
+    "DUE_DATE_OUT_OF_RANGE",
+  );
+  const first = await request(`${path}/amendments`, buyer, "POST", input);
+  assert.equal(first.status, 201, JSON.stringify(first));
+  assert.match(first.data.digest, /^[0-9a-f]{64}$/);
+  assert.equal(
+    (await request(`${path}/amendments`, buyer, "POST", input)).code,
+    "AMENDMENT_PENDING",
+  );
+  const decision = `${path}/amendments/${first.data.id}/decision`;
+  assert.equal(
+    (await request(decision, buyer, "POST", { choice: "ACCEPT" })).code,
+    "CANNOT_DECIDE_AMENDMENT",
+  );
+  assert.equal(
+    (await request(decision, supplier, "POST", { choice: "REJECT" })).code,
+    "NOTE_REQUIRED",
+  );
+  assert.equal(
+    (
+      await request(
+        `${path}/amendments/${first.data.id}/withdrawal`,
+        buyer,
+        "POST",
+      )
+    ).data.state,
+    "WITHDRAWN",
+  );
+  const second = await request(`${path}/amendments`, officer, "POST", input);
+  assert.equal(
+    (
+      await request(
+        `${path}/amendments/${second.data.id}/decision`,
+        supplier,
+        "POST",
+        { choice: "ACCEPT" },
+      )
+    ).data.state,
+    "ACCEPTED",
+  );
+  assert.equal(
+    (await request(`${path}/lifecycle`, buyer)).data.effectiveEndDate,
+    input.endDate,
+  );
+  const repo = app.get(Repository);
+  const contract = (await repo.list("contracts")).find((row) => row.id === id);
+  const milestone = (await repo.list("milestones")).find(
+    (row) => row.id === id + ":1",
+  );
+  assert.equal(contract.snapshot.milestones[0].due, pkg.milestones[0].due);
+  assert.equal(
+    evaluationFacts(contract, milestone, []).milestone.due,
+    "2027-03-01",
+  );
+});
+
+test("reserves once, cancels exactly that reservation, settles a confirmed order and permits liquidation", async (t) => {
+  const id = "APP-RESERVATION";
+  const pkg = await lifecycleFixture(id);
+  const milestoneId = id + ":1";
+  const path = `/milestones/${milestoneId}`;
+  const contractPath = `/executions/${id}`;
+  const key = "fixture-payment-key-" + "x".repeat(32);
+  const previous = process.env.EXECUTION_PAYMENT_KEY;
+  process.env.EXECUTION_PAYMENT_KEY = key;
+  t.after(() => {
+    if (previous === undefined) delete process.env.EXECUTION_PAYMENT_KEY;
+    else process.env.EXECUTION_PAYMENT_KEY = previous;
+  });
+  const auth = { "x-payment-key": key };
+  const payableVnd = (BigInt(pkg.contract.valueVnd) - 200n).toString();
+  const decision = {
+    evaluationId: randomUUID(),
+    decisionSha256: "c".repeat(64),
+    payableVnd,
+  };
+  await app.get(Repository).mutate("milestones", (items) => {
+    const milestone = items.find((m) => m.id === milestoneId);
+    milestone.status = "ELIGIBLE_FOR_PAYMENT";
+    milestone.pending = [
+      {
+        key: "PAYMENT",
+        kind: "PAYMENT",
+        state: "BLOCKING",
+        side: "BUYER",
+        subject: "PAYMENT",
+      },
+    ];
+    milestone.version++;
+    milestone.decisionVersion = milestone.version;
+    milestone.decision = {
+      ...decision,
+      decision: "PENALTY",
+      persisted: true,
+      reasonCode: "LATE_PENALTY",
+      evaluatedAt: new Date().toISOString(),
+      amounts: {
+        plannedVnd: pkg.contract.valueVnd,
+        payableVnd,
+        penaltyVnd: "200",
+      },
+    };
+  });
+  const reserve = (id) => `${path}/payment-reservations/${id}`;
+  const firstId = randomUUID();
+  assert.equal(
+    (await request(reserve(firstId), lifecycleFinance, "PUT", decision)).code,
+    "PAYMENT_SERVICE_REQUIRED",
+  );
+  assert.equal(
+    (
+      await request(
+        reserve(firstId),
+        lifecycleFinance,
+        "PUT",
+        { ...decision, decisionSha256: "e".repeat(64) },
+        auth,
+      )
+    ).code,
+    "DECISION_CHANGED",
+  );
+  const candidates = await Promise.all(
+    [firstId, randomUUID()].map(async (id) => [
+      id,
+      await request(reserve(id), lifecycleFinance, "PUT", decision, auth),
+    ]),
+  );
+  const winner = candidates.find(([, result]) => result.status === 201)?.[0];
+  assert.ok(winner, JSON.stringify(candidates));
+  assert.equal(
+    candidates.find(([id]) => id !== winner)[1].code,
+    "MILESTONE_LOCKED",
+  );
+  assert.equal(
+    (await request(reserve(winner), lifecycleFinance, "PUT", decision, auth))
+      .status,
+    200,
+  );
+  assert.equal(
+    (await request(reserve(winner), undefined, "GET", undefined, auth)).data
+      .milestoneStatus,
+    "PAYMENT_REQUESTED",
+  );
+  assert.equal(
+    (await request(`${path}/disputes`, buyer, "POST", { note: "locked" })).code,
+    "MILESTONE_LOCKED",
+  );
+  const cancel = `${reserve(winner)}/cancellation`;
+  assert.equal(
+    (
+      await request(
+        cancel,
+        undefined,
+        "PUT",
+        { reason: "PAYMENT_ORDER_CREATE_FAILED" },
+        auth,
+      )
+    ).data.state,
+    "CANCELLED",
+  );
+  assert.equal(
+    (
+      await request(
+        cancel,
+        undefined,
+        "PUT",
+        { reason: "PAYMENT_ORDER_CREATE_FAILED" },
+        auth,
+      )
+    ).data.milestoneStatus,
+    "ELIGIBLE_FOR_PAYMENT",
+  );
+  const current = randomUUID();
+  const orderId = randomUUID();
+  assert.equal(
+    (await request(reserve(current), lifecycleFinance, "PUT", decision, auth))
+      .status,
+    201,
+  );
+  const confirm = `${reserve(current)}/confirmation`;
+  assert.equal(
+    (await request(confirm, undefined, "PUT", { orderId }, auth)).data.state,
+    "CONFIRMED",
+  );
+  assert.equal(
+    (await request(confirm, undefined, "PUT", { orderId: randomUUID() }, auth))
+      .code,
+    "RESERVATION_STATE_CONFLICT",
+  );
+  assert.equal(
+    (
+      await request(
+        `${reserve(current)}/cancellation`,
+        undefined,
+        "PUT",
+        { reason: "PAYMENT_ORDER_CREATE_FAILED" },
+        auth,
+      )
+    ).code,
+    "RESERVATION_STATE_CONFLICT",
+  );
+  assert.equal(
+    (await request(`${contractPath}/liquidations`, buyer, "POST", {})).code,
+    "MILESTONES_OPEN",
+  );
+  const payment = app.get(PaymentReservationsService);
+  const event = newEvent({
+    source: "payment",
+    type: "payment.settled",
+    organizationId: buyer.organizationId,
+    subject: { resource: "payment-orders", id: orderId },
+    data: { orderId, milestoneId, amountVnd: payableVnd },
+  });
+  await assert.rejects(
+    payment.settle({ ...event, organizationId: "B999" }),
+    /PAYMENT_SETTLEMENT_MISMATCH/,
+  );
+  const bus = new MemoryBus();
+  await payment.subscribe(bus);
+  await bus.publish(event);
+  await bus.publish(event);
+  await bus.close();
+  assert.equal((await request(path, buyer)).data.status, "COMPLETED");
+  const close = await request(`${contractPath}/liquidations`, buyer, "POST", {
+    note: "Paid and accepted",
+  });
+  assert.equal(close.status, 201, JSON.stringify(close));
+  assert.equal(close.data.totals.paidVnd, payableVnd);
+  assert.equal(close.data.totals.penaltyVnd, "200");
+  const liquidation = `${contractPath}/liquidations/${close.data.id}`;
+  assert.equal(
+    (
+      await request(`${liquidation}/decision`, supplier, "POST", {
+        choice: "REJECT",
+      })
+    ).code,
+    "NOTE_REQUIRED",
+  );
+  assert.equal(
+    (await request(`${liquidation}/withdrawal`, supplier, "POST")).code,
+    "CANNOT_LIQUIDATE",
+  );
+  assert.equal(
+    (
+      await request(`${liquidation}/decision`, supplier, "POST", {
+        choice: "ACCEPT",
+      })
+    ).data.state,
+    "ACCEPTED",
+  );
+  assert.equal(
+    (await request(contractPath, buyer)).data.contract.lifecycle,
+    "CLOSED",
+  );
+});
+
+test(
+  "F1 keeps verified submissions across a Decision outage",
+  { timeout: 35_000 },
+  async (t) => {
+    const uploads = new Map();
+    const writes = [];
+    const failed = new Set();
+    let offline = true;
+    const json = (res, data, status = 200) =>
+      res
+        .writeHead(status, { "Content-Type": "application/json" })
+        .end(JSON.stringify(data));
+    const signing = createServer((req, res) =>
+      json(res, {
+        success: true,
+        data: uploads.get(req.url.split("/").at(-2)),
+      }),
+    );
+    const decision = createServer(async (req, res) => {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const target = body.contract.id.startsWith("APP-F1-");
+      if (target && offline) {
+        failed.add(body.milestone.id);
+        return json(res, { code: "STORAGE_UNAVAILABLE" }, 503);
+      }
+      const complete =
+        target &&
+        body.events.some(
+          ({ type, documentId }) =>
+            type === "DELIVERY" && uploads.has(documentId),
+        );
+      const { plannedVnd } = body.milestone;
+      json(res, {
+        success: true,
+        data: {
+          contractId: body.contract.id,
+          milestoneId: body.milestone.id,
+          persisted: true,
+          evaluationId: randomUUID(),
+          decision: complete ? "RELEASE" : "HOLD",
+          reasonCode: complete
+            ? "ALL_CONDITIONS_MET"
+            : "MISSING_REQUIRED_EVENT",
+          milestoneStatus: complete
+            ? "ELIGIBLE_FOR_PAYMENT"
+            : "WAITING_EVIDENCE",
+          amounts: {
+            plannedVnd,
+            payableVnd: complete ? plannedVnd : "0",
+            penaltyVnd: "0",
+          },
+          evaluatedAt: new Date().toISOString(),
+          reproducibility: { decisionSha256: "e".repeat(64) },
+        },
+      });
+    });
+    await Promise.all(
+      [signing, decision].map(
+        (server) =>
+          new Promise((resolve) => server.listen(0, "127.0.0.1", resolve)),
+      ),
+    );
+    const config = {
+      SIGNING_URL: `http://127.0.0.1:${signing.address().port}`,
+      DECISION_URL: `http://127.0.0.1:${decision.address().port}`,
+      EXECUTION_DECISION_KEY: "test-decision-key-" + "x".repeat(32),
+    };
+    const previous = Object.fromEntries(
+      Object.keys(config).map((key) => [key, process.env[key]]),
+    );
+    Object.assign(process.env, config);
+    const bus = new MemoryBus();
+    const worker = app.get(MilestoneEvaluationService);
+    t.after(async () => {
+      worker.onModuleDestroy();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await bus.close();
+      for (const server of [signing, decision])
+        await new Promise((resolve) => server.close(resolve));
+    });
+    await app.get(MilestoneActionsService).subscribeVerification(bus);
+    for (let count = 1; count <= 5; count++) {
+      const contractId = `APP-F1-${count}`;
+      await lifecycleFixture(contractId, ["DELIVERY"], true);
+      const milestoneId = contractId + ":1";
+      const documentId = randomUUID();
+      const sha256 = createHash("sha256").update(milestoneId).digest("hex");
+      uploads.set(documentId, {
+        id: documentId,
+        sha256,
+        name: "delivery.pdf",
+        size: 100,
+        mediaType: "application/pdf",
+        contractId,
+        evidence: {
+          milestoneId,
+          eventType: "DELIVERY",
+          signerId: supplier.id,
+          signerName: supplier.id,
+        },
+      });
+      const started = performance.now();
+      const receipt = await request(
+        `/milestones/${milestoneId}/evidence`,
+        supplier,
+        "POST",
+        { eventType: "DELIVERY", documentId, sha256, fileName: "delivery.pdf" },
+      );
+      writes.push({ milestoneId, latency: performance.now() - started });
+      assert.equal(receipt.status, 201, JSON.stringify(receipt));
+      await bus.publish(
+        newEvent({
+          source: "signing",
+          type: "evidence.verified",
+          organizationId: supplier.organizationId,
+          subject: { resource: "documents", id: documentId },
+          data: { evidenceId: receipt.data.id, verificationId: randomUUID() },
+        }),
+      );
+    }
+    worker.start();
+    const poll = async (predicate, limit) => {
+      const deadline = performance.now() + limit;
+      while (!(await predicate())) {
+        assert.ok(performance.now() < deadline, "Timed out waiting for F1");
+        await delay(100);
+      }
+    };
+    await poll(() => failed.size === writes.length, 12_000);
+    for (const { milestoneId } of writes) {
+      assert.equal(
+        (await request(`/milestones/${milestoneId}`, buyer)).data.status,
+        "PENDING_EVALUATION",
+      );
+      assert.equal(
+        (await request(`/milestones/${milestoneId}/evidence`, buyer)).data[0]
+          .verificationStatus,
+        "VERIFIED",
+      );
+    }
+    const recovered = performance.now();
+    offline = false;
+    await poll(
+      async () =>
+        (
+          await Promise.all(
+            writes.map(({ milestoneId }) =>
+              request(`/milestones/${milestoneId}`, buyer),
+            ),
+          )
+        ).every(({ data }) => data.status === "ELIGIBLE_FOR_PAYMENT"),
+      17_000,
+    );
+    const p95 = Math.max(...writes.map(({ latency }) => latency));
+    t.diagnostic(
+      `F1: writes=${writes.length}/${writes.length}; p95=${p95.toFixed(1)} ms; recovered=${(performance.now() - recovered).toFixed(1)} ms`,
+    );
+  },
+);

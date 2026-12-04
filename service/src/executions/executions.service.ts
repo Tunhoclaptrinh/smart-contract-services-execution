@@ -12,7 +12,12 @@ import {
   type ListQuery,
   type ListSpec,
 } from "@sc/nest-common";
-import { CONTRACTS, contractRow, type ContractRecord } from "./contracts";
+import {
+  ACCEPTANCE_REQUESTS,
+  CONTRACTS,
+  contractRow,
+  type ContractRecord,
+} from "./contracts";
 import { EVENTS } from "./datapack-event";
 import {
   initializeImportedConditions,
@@ -21,6 +26,7 @@ import {
   type MilestoneRecord,
 } from "./milestones";
 import { taskInbox } from "./tasks";
+import type { AcceptanceRequest } from "./acceptance";
 
 const contractList: ListSpec<ReturnType<typeof contractRow>> = {
   fields: { id: { value: (row) => row.id, sort: true } },
@@ -179,7 +185,12 @@ export class ExecutionsService {
       can(actor.role, "exceptions:decide")
         ? await this.repository.list(EVENTS)
         : [];
-    const tasks = taskInbox(actor, visible, milestones, events);
+    const requests = visible.length
+      ? ((await this.repository.list(
+          ACCEPTANCE_REQUESTS,
+        )) as AcceptanceRequest[])
+      : [];
+    const tasks = taskInbox(actor, visible, milestones, events, requests);
     const limit = query.limit ?? 20;
     const totalPages = Math.max(1, Math.ceil(tasks.length / limit));
     const page = Math.min(query.page ?? 1, totalPages);
@@ -192,7 +203,7 @@ export class ExecutionsService {
     };
   }
 
-  private async readContract(actor: Actor, contractId: string) {
+  async readContract(actor: Actor, contractId: string) {
     const contracts = (await this.repository.list(
       CONTRACTS,
     )) as ContractRecord[];

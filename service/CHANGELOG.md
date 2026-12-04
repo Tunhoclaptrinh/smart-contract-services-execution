@@ -5,6 +5,15 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Thêm đề nghị nghiệm thu, phụ lục thay đổi lịch và biên bản thanh lý.
+- Thêm giữ, đối soát, xác nhận, mở khóa mốc và cập nhật mốc khi Payment báo chi thành công.
+
+- Gắn tệp chứng từ từ Signing, ghi kết quả xác minh vào lịch sử chỉ thêm và mở lại điều kiện khi xác minh thất bại.
+- Chạy Decision trên dữ liệu mốc từ hợp đồng đã ký, cung cấp kết quả xem trước khi duyệt và số tiền sau khi chấm.
+
+- Nộp nhiều chứng từ của cùng một mốc trong một giao dịch, hoàn tác cả lần nộp khi một mục lỗi.
+- Ghi yêu cầu bổ sung nội dung phê duyệt vào lịch sử và audit mà không thay đổi trạng thái mốc.
+
 - Hiện đề xuất ngoại lệ đang chờ duyệt trong hộp việc của kiểm soát viên bên mua.
 
 - Nối đề xuất, đọc và xử lý ngoại lệ chứng từ BR-19 với quyền tách nhiệm và giao dịch audit.

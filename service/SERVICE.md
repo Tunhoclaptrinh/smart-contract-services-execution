@@ -37,6 +37,12 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 | `executions/milestone-action.dto.ts` | DTO chứng từ, hóa đơn và phê duyệt dùng chung với mock |
 | `executions/milestone-actions.controller.ts` | Đọc chứng từ, lịch sử, tranh chấp và nhận các thao tác trên mốc theo quyền JWT |
 | `executions/milestone-actions.service.ts` | Kiểm bên nộp, vai trò duyệt, hóa đơn, tranh chấp và ghi sự kiện mốc cùng audit và outbox |
+| `executions/business-date.ts` | Ngày nghiệp vụ theo múi giờ Việt Nam |
+| `executions/milestone-evaluation.ts` | Gói dữ kiện, chấm thử, chấm lại và áp dụng kết quả đúng phiên bản |
+| `executions/acceptance.ts` | Đề nghị nghiệm thu, thời hạn trả lời và trả lại có lý do |
+| `executions/contract-lifecycle.ts` | Hiệu lực phụ lục và biên bản thanh lý hai bên |
+| `executions/lifecycle.controller.ts`, `lifecycle.dto.ts` | API đọc và ghi nghiệp vụ vòng đời |
+| `executions/payment-reservations.ts`, `payment-reservations.controller.ts` | Giữ mốc, đối soát, xác nhận, hoàn tác và nhận kết quả chi |
 | `mock/mock-app.ts` | Module demo riêng, nạp dữ liệu vào kho file tạm và lắng nghe trên loopback |
 | `mock/mock-auth.controller.ts` | Tài khoản mẫu, đăng nhập, làm mới phiên và đăng xuất demo |
 | `mock/mock-workflow.controller.ts` | Mô phỏng chứng từ, hóa đơn, phê duyệt, từ chối, tranh chấp và ngoại lệ |
@@ -97,7 +103,9 @@ Chỉ service này ghi các bảng (collection) dưới đây; service khác h�
 | milestones | Mốc của hợp đồng, hạn, số tiền bằng đồng, trạng thái đã lưu và điều kiện `pending` dùng trong API chi tiết | có, chỉ đọc |
 | events | Chứng từ, hóa đơn, phê duyệt, tranh chấp, ngoại lệ và sự kiện lịch sử Data Pack. Dữ liệu Data Pack giữ loại, trạng thái, mã tài liệu, vai trò và mã tham chiếu của nguồn | có, chỉ đọc và chưa cấp quyền CRUD |
 | status-history | Lịch sử trạng thái mốc | chưa |
-| amendments | Phụ lục | chưa |
+| contracts.amendments, contracts.liquidations | Phụ lục và biên bản thanh lý có băm SHA-256 | có, cập nhật qua API TV4 |
+| acceptance-requests | Đề nghị nghiệm thu, hạn trả lời và liên kết chứng từ của bên mua | có |
+| payment-reservations | Phiên giữ mốc, tham chiếu Decision và lệnh chi | có |
 | exceptions | Hồ sơ suy ra từ bản ghi đề xuất và quyết định trong `events` | dùng `events` |
 | notes | Ghi chú | chưa |
 
@@ -119,9 +127,20 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `GET /executions/{contractId}/members` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
 | `GET /milestones/{id}` (đã triển khai) | `contracts:read` và trong phạm vi | 404 `MILESTONE_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` |
 | `GET /milestones/{id}/payment-eligibility` (đã triển khai) | `payments:transfer`, bên mua và trong phạm vi | 403 `BUYER_ONLY`, `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
+| `GET /milestones/{id}/acceptance-requests` | `contracts:read`, trong phạm vi | Danh sách và quyền thao tác của người gọi |
+| `POST /milestones/{id}/acceptance-requests`, `…/decline` | `evidence:submit`, đúng bên | 400 `EVIDENCE_INCOMPLETE`, `NOTE_REQUIRED`; 409 `ACCEPTANCE_REQUEST_PENDING` hoặc `EVIDENCE_VERIFYING` |
+| `GET /executions/{id}/lifecycle` | `contracts:read`, trong phạm vi | Phụ lục, thanh lý và quyền thao tác của người gọi |
+| `POST /executions/{id}/amendments`, `…/{ref}/decision`, `…/{ref}/withdrawal` | `contracts:amend`, đúng bên | 400 `DUE_DATE_OUT_OF_RANGE`, `MILESTONE_CLOSED`; 409 `AMENDMENT_PENDING` |
+| `POST /executions/{id}/liquidations`, `…/{ref}/decision`, `…/{ref}/withdrawal` | `contracts:liquidate`, đúng bên | 400 `MILESTONES_OPEN`; 409 `LIQUIDATION_PENDING`, `LIQUIDATION_STALE` |
+| `PUT/GET /milestones/{id}/payment-reservations/{ref}`, `PUT …/confirmation`, `PUT …/cancellation` | `X-Payment-Key`; lần giữ dùng thêm JWT của người có `payments:transfer` | 403 `PAYMENT_SERVICE_REQUIRED`; 409 `DECISION_CHANGED`, `RESERVATION_STATE_CONFLICT`; 422 `IDEMPOTENCY_KEY_REUSED` |
 | `GET /milestones/{id}/evidence`, `GET /milestones/{id}/history` (đã triển khai) | `contracts:read` và trong phạm vi | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
+| `GET /milestones/{id}/evidence-upload/{eventType}` | `evidence:submit`, bên nộp và mốc có điều kiện đang chờ | 403 `NOT_AUTHORIZED_PARTY`, 409 `MILESTONE_LOCKED` |
+| `GET /milestones/{id}/approval-preview` | `approvals:read` và trong phạm vi | Kết quả Decision chạy thử, 409 nếu thiếu gói ký hoặc cấu hình |
+| `GET /milestones/{id}/evidence-preview?eventTypes=…` | `evidence:submit`, bên nộp được phép ghi từng loại đang chờ | Kết quả giả định nếu chứng từ đã chọn được xác minh |
 | `GET /milestones/{id}/disputes` (đã triển khai) | `disputes:read` và trong phạm vi | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
 | `POST /milestones/{id}/evidence` (đã triển khai) | bên có thẩm quyền, trong phạm vi hợp đồng | 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, `MILESTONE_LOCKED`, 422 `INVOICE_INVALID`, `INVOICE_AMOUNT_MISMATCH` |
+| `POST /milestones/{id}/evidence/batch` | cùng quyền với nộp từng chứng từ | 400 nếu danh sách rỗng hoặc sai cấu trúc, 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, 422 `INVOICE_AMOUNT_MISMATCH` |
+| `POST /milestones/{id}/approval-info-requests` | `approvals:vote` và đúng vai trò bên mua | 400 nếu thiếu nội dung, 403 `ROLE_NOT_REQUIRED`, 409 `MILESTONE_LOCKED` |
 | `POST /milestones/{id}/approvals` (đã triển khai) | vai trò bắt buộc của bên mua, trong phạm vi hợp đồng | 409 `ALREADY_APPROVED_BY_ROLE`, `MILESTONE_NOT_READY`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/rejections` (đã triển khai) | vai trò duyệt bên mua | 409 `ALREADY_VOTED`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/disputes`, `POST /disputes/{id}/resolution` (đã triển khai) | mở theo bên, xử lý do chủ hợp đồng hoặc pháp chế bên mua | 409 `DISPUTE_ALREADY_OPEN`, `DISPUTE_NOT_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
@@ -156,22 +175,37 @@ Khi execution trả `eligible: false`, payment trả `409 MILESTONE_NOT_ELIGIBLE
 không tìm thấy đi qua cùng mã. Nếu `eligible: true`, payment tiếp tục cần bước khoá mốc và xác nhận
 quyết định của TV5 để tạo lệnh. Khi hai bước này chưa được nối, payment trả `503 UPSTREAM_UNAVAILABLE`.
 
-[OpenAPI S4](openapi.s4-draft.yaml) là bản nháp của thao tác giữ mốc, tra cứu, xác nhận lệnh đã
-ghi và hoàn tác. Các route trong bản nháp chưa chạy. S4 cần kết quả Decision gắn với đúng dữ
-kiện hiện hành của mốc và quyền nội bộ để Payment đối soát sau khi JWT người dùng hết hạn.
+[OpenAPI S4](openapi.s4-draft.yaml) mô tả API giữ mốc, tra cứu, xác nhận lệnh đã ghi và hoàn tác.
+Execution chỉ giữ mốc đang đủ điều kiện khi mã quyết định, mã băm và tiền chi khớp phiên bản
+hiện hành. Cấu hình `EXECUTION_PAYMENT_KEY` dài tối thiểu 32 byte. Payment lưu và tái dùng mã
+giữ mốc khi thử lại. Khi Payment đã xác nhận lệnh, Execution nhận `payment.settled` theo đúng
+mốc, tổ chức, số tiền và mã lệnh để chuyển sang `COMPLETED`. Nếu chưa lập được lệnh, hủy đúng
+lần giữ đang hiệu lực để khôi phục trạng thái trước khi giữ.
 
-Execution chưa gửi `SCW_MILESTONE_FACTS_V1` và chưa nhận `decision.made`. Để nối S3, cần chốt
-nguồn các trường facts bắt buộc mà gói ký v1 chưa mang, gồm `ruleScope`, `invoiceRequired`,
-`approvalQuorum` và thẩm quyền của tác nhân đã ghi sự kiện. Job chấm lại cần danh tính có
-`engine:evaluate` trong ngữ cảnh tổ chức bên mua. Event v1 thiếu `decisionSha256`. Thiết kế S3
-lấy mã băm từ kết quả đã lưu, đối chiếu `evaluationId` và mã băm facts trước khi cập nhật mốc,
-ghi dấu `event.id` theo queue cùng giao dịch và giữ nguyên mốc đang được giữ cho S4.
+Nhà cung cấp gửi đề nghị nghiệm thu sau khi đủ chứng từ của bên mình. Cán bộ hợp đồng bên mua
+có thể trả lại kèm lý do hoặc nộp chứng từ. Việc xác minh đủ các chứng từ mở sẽ xác nhận đề nghị.
+Thời điểm đề nghị được dùng khi chấm ngày hoàn thành và thời điểm nộp thật vẫn có trong hồ sơ.
+Kiểm soát viên thấy đề nghị chưa phản hồi quá 5 ngày trong hộp việc.
+
+Phụ lục đã được nhà cung cấp chấp nhận đổi lịch hiệu lực và đưa mốc bị đổi hạn vào lượt chấm
+lại. Gói đã ký tiếp tục giữ lịch gốc. Thanh lý dùng tổng số đã chi, phạt và từ chối của các mốc
+đã kết thúc. Xác nhận lại số liệu trước khi đóng hợp đồng. Data Pack chỉ đọc đối với các thao tác
+nghiệm thu, phụ lục và thanh lý này.
+
+Kiểm thử F1 dùng Decision trả 503 với 5 lần nộp chứng từ độc lập. Execution nhận 5/5
+yêu cầu HTTP 201, p95 49,3 ms. Cả 5 mốc đã xác minh và chờ chấm trong lúc lỗi. Lượt chạy
+cục bộ chấm lại đủ 5 mốc sau khoảng 10,4 giây kể từ khi Decision trả lời được.
+
+Đối với hợp đồng ký trong app, Execution gửi `SCW_MILESTONE_FACTS_V1` qua API nội bộ của
+Decision. Phạm vi luật lấy từ bộ luật và loại mốc trong gói ký. Yêu cầu hóa đơn và số phiếu
+duyệt lấy từ danh sách sự kiện bắt buộc và vai trò duyệt của mốc. Job so phiên bản trước
+khi cập nhật mốc và bỏ qua các mốc đã khóa. Bản ghi quyết định của Data Pack vẫn lấy từ lần nhập.
 
 Ngoại lệ BR-19 ghi đề xuất và quyết định thành hai sự kiện bất biến. Một chứng từ chỉ có một đề xuất mở.
 Chủ hợp đồng chọn chứng từ lịch sử bị đánh dấu sai thẩm quyền hoặc bất thường. Kiểm soát viên bên mua
 duyệt hoặc trả lại. Khi duyệt, giữ sự kiện gốc để truy vết. Nếu hết chứng từ sai quyền của loại đó nhưng
-mốc còn thiếu chứng từ hợp lệ, trạng thái trở về chờ nộp. Quyết định ngoại lệ chưa kích hoạt lần chấm
-TV5 tự động vì adapter S3 đang chờ chốt gói facts. API đọc vẫn trả được danh sách chứng từ đã vô hiệu
+mốc còn thiếu chứng từ hợp lệ, trạng thái trở về chờ nộp. Quyết định ngoại lệ của Data Pack cập nhật
+điều kiện trong Execution. API đọc vẫn trả được danh sách chứng từ đã vô hiệu
 qua hồ sơ có trạng thái `APPROVED`. Đề xuất đang chờ duyệt vào nhóm **Đến lượt tôi** của kiểm soát viên bên mua (`DECIDE_EXCEPTION`) và rời hộp việc sau khi có quyết định.
 
 Đặt `EXECUTION_EXCEPTION_DEMO=true` trong cấu hình execution local để tạo hợp đồng riêng
@@ -181,11 +215,22 @@ Tranh chấp (BR-B09) dùng sự kiện mở và xử lý tham chiếu cùng mã
 và giữ mốc ở trạng thái tạm giữ. Giải quyết gỡ điều kiện tranh chấp và đưa mốc về điều kiện còn
 thiếu hoặc chờ chấm. Từ chối (BR-B05) ghi lý do và giữ điều kiện chặn để decision xử lý.
 
-Hai API ghi dùng các điều kiện theo bên và vai trò đã lưu trên mốc. Khi đủ chứng từ, điều kiện
-phê duyệt đang chờ được mở và mốc chuyển `WAITING_APPROVAL`. Khi đã ghi đủ phê duyệt theo yêu cầu,
-mốc chuyển `PENDING_EVALUATION`. Chứng từ được ghi theo metadata khai báo với
-`verificationStatus: UNVERIFIED`, chờ tích hợp tải và xác minh tệp của signing.
-Điều kiện `DONE` ở giai đoạn này biểu thị khai báo hoặc phê duyệt đã được ghi.
+Signing lưu tệp theo hợp đồng, mốc, loại và người nộp. Execution kiểm lại biên nhận và ghi
+chứng từ ở `VERIFYING`. Kết quả xác minh được thêm thành một sự kiện riêng để giữ lịch sử
+chỉ thêm. Xác minh thất bại mở lại điều kiện tương ứng. Chứng từ bổ sung `OTHER` không
+thay thế điều kiện bắt buộc. Khi đủ chứng từ hợp lệ, mốc chuyển `WAITING_APPROVAL`.
+Sau phiếu cuối, mốc chờ chấm. Decision chấm từ gói đã ký, chứng từ đã xác minh và các sự kiện
+đã ghi. Execution chỉ áp dụng kết quả còn khớp phiên bản mốc. Xem trước dùng cùng bộ luật
+với phiếu giả định của người có lượt duyệt. Bật luồng bằng `EXECUTION_REQUIRE_EVIDENCE_FILES=true`,
+`SIGNING_URL`, `DECISION_URL` và đặt cùng `EXECUTION_DECISION_KEY` dài ít nhất 32 byte ở Execution
+và Decision. Bản ghi metadata cũ vẫn đọc được dưới trạng thái `UNVERIFIED`. Khi bật yêu cầu
+tệp gốc, điều kiện tương ứng của mốc đang thực hiện mở lại để người dùng nộp tệp.
+
+Luồng nộp nhiều chứng từ giữ hành vi của CodeCash (`domain/actions/evidence.ts`, BR-B03,
+BR-B08, BR-B11, BR-B13). Giao dịch ghi cả danh sách, điều kiện mốc, audit và outbox. Một
+chứng từ hoặc hóa đơn lỗi sẽ hoàn tác cả lần nộp, để người dùng sửa biểu mẫu và gửi lại.
+Yêu cầu bổ sung trong lúc phê duyệt theo `domain/actions/approvals.ts` (BR-B05) ghi vào lịch
+sử và audit mà không thay đổi quyết định hoặc điều kiện mốc.
 
 ## Chạy với database mới trên máy local
 
@@ -343,6 +388,8 @@ mỗi lần nhập có thay đổi. Các CSV nằm trong checkout CodeCash.
 | Phát | Nhận |
 | --- | --- |
 | `evidence.submitted` và `approval.recorded` qua outbox, audit từ chassis | `contract.activated` v1, trường `data.package`, từ `signing`. Queue `execution.contracts` bỏ qua gói trùng và đưa gói lỗi vào DLQ sau thử lại. |
+| `verification.requested` cho từng tệp đã nộp | `evidence.verified`, `evidence.rejected` từ Signing trong hàng đợi `execution.evidence-verifications`. |
+|  | `payment.settled` từ Payment trong hàng đợi `execution.payments`. |
 
 ## Nguồn CodeCash
 
@@ -354,6 +401,7 @@ Tệp trong `../codecash` chuyển vào service này (xem `docs/DOI_CHIEU_CODECA
 | `domain/views/contracts.ts` (`contractOverview`), `domain/context.ts` (`contract`, `milestoneRow`) | `executions.service.ts`, `milestones.ts` | Đã chuyển phần đọc hợp đồng, đọc mốc theo quyền và xếp mốc theo thứ tự |
 | `domain/views/tasks.ts` (`taskInbox`) | `tasks.ts` | Đã chuyển nhóm việc của các mốc thực hiện dựa trên điều kiện đã lưu |
 | `domain/context.ts` (`canSee`, `contractRow`), `domain/records.ts` | `executions.service.ts`, `contracts.ts` | Đã chuyển các trường danh sách và phạm vi xem |
+| `domain/actions/acceptance.ts`, `amendments.ts`, `liquidation.ts` | `acceptance.ts`, `contract-lifecycle.ts` | Ngày nghiệm thu theo đề nghị, phụ lục lịch có hiệu lực và thanh lý theo số liệu chốt |
 | `domain/seed.ts`, `domain/factory.ts` (`milestonesFor`), `domain/views/responsibility.ts` (`pendingItems`) | `demo.ts`, `demo-milestones.ts` | Đã chuyển hai hợp đồng và bảy mốc cùng bản chụp điều kiện sau khi chấm bằng WORKFLOW |
 | `domain/datapack.ts` (`loadDataPack`), `domain/views/responsibility.ts`, `apps/engine/codecash_engine/pipeline.py` (`evaluate_all`) | `service/scripts/read-datapack.py`, `seed-datapack.ts` | Đọc Data Pack ngoài repo, dùng lại bộ chấm CodeCash và chiếu kết quả sang dữ liệu execution |
 
@@ -369,8 +417,8 @@ Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã
 - `NGHIEP_VU.md` §9.3, §14.4. CodeCash tính trạng thái tổng hợp từ kết quả các mốc. Danh sách đầu
   tiên trả trường `lifecycle` đã lưu. Trạng thái tổng hợp sẽ được bổ sung khi kết nối decision.
 - `NGHIEP_VU.md` §14.3, §14.13. API Chi tiết mốc và Việc cần làm dùng trạng thái và điều kiện đã lưu.
-  Việc theo nhóm `MINE`, `UPCOMING`, `WAITING` giữ thứ tự ưu tiên theo nhóm và hạn. Chi tiết người
-  thực hiện, cảnh báo quá hạn và việc của phụ lục, thanh lý sẽ được bổ sung khi triển khai các luồng đó.
+  Việc theo nhóm `MINE`, `UPCOMING`, `WAITING` giữ thứ tự ưu tiên theo nhóm và hạn. Hộp việc
+  có mục nghiệm thu quá hạn, xem xét phụ lục, lập và xác nhận thanh lý.
 - `NGHIEP_VU.md` §9.2, §14.3. Chú thích seed cũ gọi mốc đầu `CT0104` là đã chi. Seed thực tế chưa
   có lệnh chi cho mốc, nên dữ liệu demo giữ `ELIGIBLE_FOR_PAYMENT` theo kết quả chấm.
 - BR-A05 và S2 trong thiết kế BTL. Nhập gói yêu cầu các bên khác nhau, mốc có sequence riêng và
