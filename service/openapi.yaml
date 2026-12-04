@@ -226,6 +226,273 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}/acceptance-requests:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: listAcceptanceRequests
+      x-permission: contracts:read
+      summary: Đọc đề nghị nghiệm thu và quyền thao tác
+      responses:
+        "200":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy mốc hoặc đề nghị nghiệm thu. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+    post:
+      operationId: requestAcceptance
+      x-permission: evidence:submit
+      summary: Nhà cung cấp gửi đề nghị nghiệm thu
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LifecycleNote" }
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy mốc hoặc đề nghị nghiệm thu. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /milestones/{id}/acceptance-requests/decline:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: declineAcceptance
+      x-permission: evidence:submit
+      summary: Cán bộ hợp đồng trả lại đề nghị kèm lý do
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LifecycleNote" }
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy mốc hoặc đề nghị nghiệm thu. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/lifecycle:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getExecutionLifecycle
+      x-permission: contracts:read
+      summary: Đọc phụ lục, biên bản thanh lý, thời hạn hiệu lực và quyền thao tác
+      responses:
+        "200":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/amendments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: proposeExecutionAmendment
+      x-permission: contracts:amend
+      summary: Đề xuất phụ lục đổi lịch một hoặc nhiều mốc
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AmendmentInput" }
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/amendments/{ref}/decision:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: ref, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: decideExecutionAmendment
+      x-permission: contracts:amend
+      summary: Nhà cung cấp chấp nhận hoặc từ chối phụ lục
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LifecycleVote" }
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/amendments/{ref}/withdrawal:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: ref, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: withdrawExecutionAmendment
+      x-permission: contracts:amend
+      summary: Bên mua rút phụ lục đang chờ
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/liquidations:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: proposeExecutionLiquidation
+      x-permission: contracts:liquidate
+      summary: Lập biên bản thanh lý từ số liệu đã chốt
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LifecycleNote" }
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/liquidations/{ref}/decision:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: ref, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: decideExecutionLiquidation
+      x-permission: contracts:liquidate
+      summary: Nhà cung cấp xác nhận hoặc từ chối thanh lý
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LifecycleVote" }
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /executions/{id}/liquidations/{ref}/withdrawal:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: ref, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: withdrawExecutionLiquidation
+      x-permission: contracts:liquidate
+      summary: Bên mua rút biên bản đang chờ
+      responses:
+        "201":
+          {
+            description: Trả bản ghi hoặc dữ liệu đọc đúng theo phạm vi hợp đồng.,
+          }
+        "400":
+          {
+            description: Dữ liệu đầu vào hoặc điều kiện nghiệp vụ không hợp lệ.,
+          }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { description: Không tìm thấy hợp đồng hoặc bản ghi được chọn. }
+        "409":
+          {
+            description: Hợp đồng,
+            mốc hoặc bản ghi đang ở trạng thái xung đột với thao tác.,
+          }
+  /milestones/{milestoneId}/payment-reservations/{reservationId}:
+    $ref: "./openapi.s4-draft.yaml#/paths/~1milestones~1{milestoneId}~1payment-reservations~1{reservationId}"
+  /milestones/{milestoneId}/payment-reservations/{reservationId}/confirmation:
+    $ref: "./openapi.s4-draft.yaml#/paths/~1milestones~1{milestoneId}~1payment-reservations~1{reservationId}~1confirmation"
+  /milestones/{milestoneId}/payment-reservations/{reservationId}/cancellation:
+    $ref: "./openapi.s4-draft.yaml#/paths/~1milestones~1{milestoneId}~1payment-reservations~1{reservationId}~1cancellation"
   /milestones/{id}/payment-eligibility:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
@@ -279,6 +546,67 @@ paths:
                           { $ref: "#/components/schemas/MilestoneHistoryEntry" }
         "403": { $ref: "#/components/responses/PermissionDenied" }
         "404": { $ref: "#/components/responses/MilestoneNotFound" }
+  /milestones/{id}/evidence-upload/{eventType}:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+      - { name: eventType, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: authorizeMilestoneEvidenceUpload
+      x-permission: evidence:submit
+      summary: Kiểm quyền và phạm vi tải chứng từ cho Signing
+      responses:
+        "200":
+          description: Trả mã hợp đồng của mốc sau khi kiểm điều kiện đang chờ.
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409": { description: MILESTONE_LOCKED }
+  /milestones/{id}/approval-preview:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    get:
+      operationId: previewMilestoneApproval
+      x-permission: approvals:read
+      summary: Chạy trước Decision với phiếu của người đến lượt duyệt
+      description: Mốc đã khóa trả kết quả đã lưu nếu có. Kết quả chạy thử không ghi đè quyết định chính thức.
+      responses:
+        "200":
+          description: Kết quả tính tiền cho mốc.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data: { $ref: "#/components/schemas/MilestoneDecision" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409": { description: Thiếu gói ký hoặc cấu hình kết nối Decision. }
+  /milestones/{id}/evidence-preview:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+      - name: eventTypes
+        in: query
+        required: true
+        description: Danh sách loại chứng từ đang chuẩn bị nộp, phân cách bằng dấu phẩy.
+        schema: { type: string }
+    get:
+      operationId: previewMilestoneEvidence
+      x-permission: evidence:submit
+      summary: Xem kết quả giả định nếu các chứng từ đang chuẩn bị nộp được xác minh
+      responses:
+        "200":
+          description: Bản chạy thử của Decision. Không lưu hồ sơ hoặc quyết định.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data: { $ref: "#/components/schemas/MilestoneDecision" }
+        "400": { description: INVALID_EVIDENCE_SCOPE }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409": { description: Mốc khóa, thiếu gói ký hoặc cấu hình Decision. }
   /milestones/{id}/evidence:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
@@ -306,9 +634,9 @@ paths:
       summary: Nộp chứng từ hoặc hóa đơn cho mốc
       x-permission: evidence:submit
       description: >-
-        Ghi metadata chứng từ và SHA-256, dữ liệu hóa đơn, điều kiện mốc và audit
-        trong cùng giao dịch. Chứng từ mới ghi ở UNVERIFIED và chờ tích hợp xác minh
-        tệp với signing. Khi đủ dữ liệu và phê duyệt, mốc chuyển PENDING_EVALUATION.
+        Gắn tệp đã lưu bằng POST /documents/evidence. Ghi mã băm, dữ liệu hóa đơn,
+        điều kiện mốc, audit và yêu cầu xác minh trong một giao dịch. Chứng từ
+        mới ở VERIFYING; chỉ chứng từ đã xác minh mới thỏa điều kiện khi bật chế độ nộp tệp.
       requestBody:
         required: true
         content:
@@ -334,6 +662,62 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /milestones/{id}/evidence/batch:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: submitEvidenceBatch
+      x-permission: evidence:submit
+      x-mock-available: true
+      summary: Nộp nhiều chứng từ của một mốc cùng lúc
+      description: >-
+        Áp dụng các kiểm tra của POST /milestones/{id}/evidence cho từng chứng từ.
+        Nếu một mục không hợp lệ, không ghi mục nào và không thay đổi điều kiện mốc.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [items]
+              properties:
+                items:
+                  type: array
+                  minItems: 1
+                  maxItems: 16
+                  items: { $ref: "#/components/schemas/EvidenceInput" }
+      responses:
+        "201":
+          description: Đã ghi toàn bộ chứng từ, theo thứ tự gửi
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/Success"
+                  - properties:
+                      data:
+                        type: object
+                        required: [ids, milestoneId]
+                        properties:
+                          ids:
+                            type: array
+                            items: { type: string }
+                          milestoneId: { type: string }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409":
+          description: Mốc đã khóa hoặc trùng chứng từ, hóa đơn
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: Dữ liệu hóa đơn không hợp lệ hoặc lệch giá trị mốc
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /milestones/{id}/approvals:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
@@ -354,6 +738,31 @@ paths:
         "403": { $ref: "#/components/responses/RoleNotRequired" }
         "404": { $ref: "#/components/responses/MilestoneNotFound" }
         "409": { $ref: "#/components/responses/VoteConflict" }
+  /milestones/{id}/approval-info-requests:
+    parameters:
+      - $ref: "#/components/parameters/MilestoneId"
+    post:
+      operationId: requestMilestoneApprovalInfo
+      x-permission: approvals:vote
+      x-mock-available: true
+      summary: Ghi yêu cầu bổ sung thông tin khi xem xét mốc
+      description: Ghi nội dung vào lịch sử và audit, giữ nguyên điều kiện và trạng thái mốc.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Note" }
+      responses:
+        "201": { $ref: "#/components/responses/MilestoneActionCreated" }
+        "400": { $ref: "#/components/responses/InvalidBody" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PermissionDenied" }
+        "404": { $ref: "#/components/responses/MilestoneNotFound" }
+        "409":
+          description: Mốc đã khóa
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /milestones/{id}/rejections:
     parameters:
       - $ref: "#/components/parameters/MilestoneId"
@@ -790,6 +1199,8 @@ components:
         valueVnd: { $ref: "#/components/schemas/Vnd" }
         startDate: { type: string, format: date }
         endDate: { type: string, format: date }
+        effectiveEndDate: { type: string, format: date }
+        liquidatedAt: { type: [string, "null"], format: date-time }
         lifecycle: { enum: [ACTIVE, CLOSED] }
         binding:
           type: object
@@ -828,6 +1239,7 @@ components:
               [
                 EVIDENCE,
                 APPROVAL,
+                APPROVAL_INFO_REQUESTED,
                 REJECTION,
                 DISPUTE_OPENED,
                 DISPUTE_RESOLVED,
@@ -855,7 +1267,12 @@ components:
         fileName: { type: string }
         sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
         submittedAt: { type: string, format: date-time }
-        verificationStatus: { enum: [UNVERIFIED] }
+        verificationStatus:
+          { enum: [UNVERIFIED, VERIFYING, VERIFIED, REJECTED] }
+        documentId: { type: string }
+        size: { type: integer, minimum: 1 }
+        signedBy: { type: string }
+        verificationReason: { type: string }
         invoice: { $ref: "#/components/schemas/Invoice" }
     MilestoneDispute:
       type: object
@@ -874,6 +1291,54 @@ components:
               kind: { enum: [DISPUTE_RESOLVED, REQUEST_INFO] }
               note: { type: string }
               at: { type: string, format: date-time }
+    LifecycleNote:
+      type: object
+      additionalProperties: false
+      properties:
+        note: { type: string, maxLength: 2000 }
+    LifecycleVote:
+      type: object
+      additionalProperties: false
+      required: [choice]
+      properties:
+        choice: { enum: [ACCEPT, REJECT] }
+        note: { type: string, maxLength: 2000 }
+    AmendmentInput:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 2000 }
+        endDate: { type: [string, "null"], format: date }
+        dueDates:
+          type: array
+          maxItems: 20
+          items:
+            type: object
+            additionalProperties: false
+            required: [sequence, dueDate]
+            properties:
+              sequence: { type: integer, minimum: 1 }
+              dueDate: { type: string, format: date }
+    MilestoneDecision:
+      type: object
+      required:
+        [decision, reasonCode, milestoneStatus, amounts, evaluatedAt, persisted]
+      properties:
+        decision: { enum: [HOLD, REJECT, RELEASE, PENALTY] }
+        reasonCode: { type: string }
+        milestoneStatus: { type: string }
+        evaluatedAt: { type: string, format: date-time }
+        persisted: { type: boolean }
+        evaluationId: { type: string }
+        decisionSha256: { type: string, pattern: "^[a-f0-9]{64}$" }
+        amounts:
+          type: object
+          required: [plannedVnd, penaltyVnd, payableVnd]
+          properties:
+            plannedVnd: { $ref: "#/components/schemas/Vnd" }
+            penaltyVnd: { $ref: "#/components/schemas/Vnd" }
+            payableVnd: { $ref: "#/components/schemas/Vnd" }
     Milestone:
       type: object
       required:
@@ -896,6 +1361,16 @@ components:
         name: { type: string }
         dueDate: { type: [string, "null"], format: date }
         plannedVnd: { $ref: "#/components/schemas/Vnd" }
+        evaluation: { $ref: "#/components/schemas/MilestoneDecision" }
+        payment:
+          type: object
+          required: [orderId, amountVnd, payableVnd, penaltyVnd, settledAt]
+          properties:
+            orderId: { type: string }
+            amountVnd: { $ref: "#/components/schemas/Vnd" }
+            payableVnd: { $ref: "#/components/schemas/Vnd" }
+            penaltyVnd: { $ref: "#/components/schemas/Vnd" }
+            settledAt: { type: string, format: date-time }
         status:
           enum:
             - WAITING_EVIDENCE
@@ -983,6 +1458,10 @@ components:
         fileName: { type: string, minLength: 1, maxLength: 255 }
         sha256: { type: string, pattern: "^[a-f0-9]{64}$" }
         mediaType: { type: string }
+        documentId:
+          type: string
+          maxLength: 64
+          description: Mã tệp từ Signing, bắt buộc khi EXECUTION_REQUIRE_EVIDENCE_FILES=true.
         invoice: { $ref: "#/components/schemas/Invoice" }
       if:
         properties:

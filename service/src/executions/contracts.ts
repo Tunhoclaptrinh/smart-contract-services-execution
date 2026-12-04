@@ -1,6 +1,8 @@
 import type { ContractPackageV1, RecordEntity } from "@sc/nest-common";
+import type { Amendment, Liquidation } from "./contract-lifecycle";
 
 export const CONTRACTS = "contracts";
+export const ACCEPTANCE_REQUESTS = "acceptance-requests";
 
 export interface ContractRecord extends RecordEntity {
   organizationId?: never;
@@ -18,6 +20,10 @@ export interface ContractRecord extends RecordEntity {
   lifecycle: "ACTIVE" | "CLOSED";
   members: Array<{ userId: string; side: "BUYER" | "SUPPLIER" }>;
   snapshot?: ContractPackageV1;
+  amendedEndDate?: string;
+  liquidatedAt?: string;
+  amendments?: Amendment[];
+  liquidations?: Liquidation[];
 }
 
 export function contractRow(contract: ContractRecord) {
@@ -32,6 +38,8 @@ export function contractRow(contract: ContractRecord) {
     valueVnd: contract.valueVnd,
     startDate: contract.startDate,
     endDate: contract.endDate,
+    effectiveEndDate: contract.amendedEndDate ?? contract.endDate,
+    liquidatedAt: contract.liquidatedAt ?? null,
     lifecycle: contract.lifecycle,
   };
 }

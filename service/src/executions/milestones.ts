@@ -36,10 +36,32 @@ export interface Milestone {
     | "PAYMENT_REQUESTED"
     | "COMPLETED";
   pending: PendingItem[];
+  evaluation?: MilestoneDecision;
+  payment?: {
+    orderId: string;
+    amountVnd: string;
+    payableVnd: string;
+    penaltyVnd: string;
+    settledAt: string;
+  };
+}
+
+export interface MilestoneDecision {
+  decision: "RELEASE" | "PENALTY" | "HOLD" | "REJECT";
+  reasonCode: string;
+  milestoneStatus: string;
+  amounts: { plannedVnd: string; penaltyVnd: string; payableVnd: string };
+  evaluatedAt: string;
+  evaluationId?: string;
+  decisionSha256?: string;
+  persisted: boolean;
 }
 
 export interface MilestoneRecord extends RecordEntity, Milestone {
   organizationId?: never;
+  decision?: MilestoneDecision;
+  decisionVersion?: number;
+  paymentReservationId?: string;
 }
 
 const evidenceSide = new Map<string, PendingItem["side"]>([
@@ -108,6 +130,9 @@ export function milestoneRow(milestone: MilestoneRecord): Milestone {
     dueDate: milestone.dueDate,
     plannedVnd: milestone.plannedVnd,
     status: milestone.status,
+    ...(milestone.decisionVersion === milestone.version &&
+      milestone.decision && { evaluation: milestone.decision }),
+    ...(milestone.payment && { payment: milestone.payment }),
     pending: milestone.pending.map(({ key, kind, state, side, subject }) => ({
       key,
       kind,

@@ -1,4 +1,6 @@
 import type { Actor, RecordEntity } from "@sc/nest-common";
+import type { AcceptanceRequest } from "./acceptance";
+import { businessDate } from "./business-date";
 import type { ContractRecord } from "./contracts";
 import type { Milestone, PendingItem } from "./milestones";
 
@@ -10,6 +12,10 @@ type TaskKind =
   | "REVIEW_EXCEPTION"
   | "DECIDE_EXCEPTION"
   | "TRANSFER_PAYMENT"
+  | "REVIEW_AMENDMENT"
+  | "ACCEPTANCE_OVERDUE"
+  | "LIQUIDATE_CONTRACT"
+  | "REVIEW_LIQUIDATION"
   | "FOLLOW_UP";
 type TaskGroup = "MINE" | "UPCOMING" | "WAITING";
 
@@ -95,6 +101,7 @@ export function taskInbox(
   contracts: ContractRecord[],
   milestones: Milestone[],
   events: RecordEntity[],
+  requests: AcceptanceRequest[] = [],
 ) {
   const proposals = openProposals(events, actor.id);
   const active = new Map(
@@ -103,10 +110,68 @@ export function taskInbox(
       .map((contract) => [contract.id, contract]),
   );
   const rows: ReturnType<typeof taskRow>[] = [];
+  const today = businessDate(new Date());
+  for (const contract of active.values()) {
+    if (contract.origin === "DATA_PACK") continue;
+    const items = milestones.filter(
+      ({ contractId }) => contractId === contract.id,
+    );
+    if (!items.length) continue;
+    const pendingAmendment = contract.amendments?.some(
+      ({ state }) => state === "PROPOSED",
+    );
+    const pendingLiquidation =
+      contract.liquidations?.at(-1)?.state === "PROPOSED";
+    if (
+      actor.role === "SUPPLIER" &&
+      actor.organizationId === contract.supplierId
+    ) {
+      if (pendingAmendment)
+        rows.push({
+          ...taskRow(contract, items[0], "REVIEW_AMENDMENT", "MINE", []),
+          dueDate: null,
+        });
+      if (pendingLiquidation)
+        rows.push({
+          ...taskRow(contract, items[0], "REVIEW_LIQUIDATION", "MINE", []),
+          dueDate: null,
+        });
+    }
+    if (
+      actor.organizationId === contract.buyerId &&
+      ["CONTRACT_OWNER", "LEGAL_REVIEWER"].includes(actor.role) &&
+      !pendingAmendment &&
+      !pendingLiquidation &&
+      items.every(
+        (item) =>
+          item.status === "REJECTED" ||
+          (item.status === "COMPLETED" && !!item.payment),
+      )
+    )
+      rows.push({
+        ...taskRow(contract, items[0], "LIQUIDATE_CONTRACT", "MINE", []),
+        dueDate: null,
+      });
+  }
+  const overdue = new Map(
+    requests
+      .filter(({ state, respondBy }) => state === "OPEN" && respondBy < today)
+      .map((item) => [item.milestoneId, item]),
+  );
   for (const milestone of milestones) {
     const contract = active.get(milestone.contractId);
     if (!contract || ["COMPLETED", "REJECTED"].includes(milestone.status))
       continue;
+    const request = overdue.get(milestone.id);
+    if (
+      request &&
+      actor.role === "ADMIN_AUDITOR" &&
+      actor.organizationId === contract.buyerId
+    )
+      rows.push({
+        ...taskRow(contract, milestone, "ACCEPTANCE_OVERDUE", "MINE", []),
+        dueDate: request.respondBy,
+      });
     if (
       actor.role === "ADMIN_AUDITOR" &&
       actor.organizationId === contract.buyerId &&

@@ -252,6 +252,8 @@
       },
       { "key": "startDate", "type": "date", "required": true },
       { "key": "endDate", "type": "date", "required": true },
+      { "key": "amendedEndDate", "type": "date" },
+      { "key": "liquidatedAt", "type": "string" },
       { "key": "lifecycle", "type": "select", "options": ["ACTIVE", "CLOSED"] }
     ]
   },
@@ -320,6 +322,7 @@
         "type": "select",
         "options": [
           "EVIDENCE",
+          "EVIDENCE_CHECKED",
           "HISTORICAL_EVIDENCE",
           "APPROVAL",
           "REJECTION",
@@ -354,9 +357,65 @@
       {
         "key": "verificationStatus",
         "type": "select",
-        "options": ["UNVERIFIED"]
+        "options": ["UNVERIFIED", "VERIFYING"]
       },
       { "key": "note", "type": "string" }
+    ]
+  },
+  {
+    "name": "acceptance-requests",
+    "readOnly": true,
+    "fields": [
+      {
+        "key": "contractId",
+        "type": "string",
+        "ref": "contracts",
+        "required": true
+      },
+      {
+        "key": "milestoneId",
+        "type": "string",
+        "ref": "milestones",
+        "required": true
+      },
+      {
+        "key": "state",
+        "type": "select",
+        "options": ["OPEN", "CONFIRMED", "DECLINED"],
+        "required": true
+      },
+      { "key": "requestedAt", "type": "string", "required": true },
+      { "key": "respondBy", "type": "date", "required": true },
+      { "key": "decidedAt", "type": "string" },
+      { "key": "decisionNote", "type": "string" }
+    ]
+  },
+  {
+    "name": "payment-reservations",
+    "readOnly": true,
+    "fields": [
+      {
+        "key": "contractId",
+        "type": "string",
+        "ref": "contracts",
+        "required": true
+      },
+      {
+        "key": "milestoneId",
+        "type": "string",
+        "ref": "milestones",
+        "required": true
+      },
+      {
+        "key": "state",
+        "type": "select",
+        "options": ["RESERVED", "CONFIRMED", "CANCELLED"],
+        "required": true
+      },
+      { "key": "evaluationId", "type": "string", "required": true },
+      { "key": "decisionSha256", "type": "string", "required": true },
+      { "key": "payableVnd", "type": "string", "required": true },
+      { "key": "orderId", "type": "string" }
     ]
   },
   {

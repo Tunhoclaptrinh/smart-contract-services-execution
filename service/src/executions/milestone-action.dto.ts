@@ -1,6 +1,9 @@
 import { VND_PATTERN } from "@sc/nest-common";
 import { Type } from "class-transformer";
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsISO8601,
   IsIn,
@@ -32,11 +35,21 @@ export class EvidenceInput {
   @IsString() @Matches(/\S/) @MaxLength(255) fileName!: string;
   @Matches(/^[a-f0-9]{64}$/) sha256!: string;
   @IsOptional() @IsString() mediaType?: string;
+  @IsOptional() @IsString() @MaxLength(64) documentId?: string;
   @IsOptional()
   @IsObject()
   @ValidateNested()
   @Type(() => Invoice)
   invoice?: Invoice;
+}
+
+export class EvidenceBatchInput {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(16)
+  @ValidateNested({ each: true })
+  @Type(() => EvidenceInput)
+  items!: EvidenceInput[];
 }
 
 export class ApprovalInput {

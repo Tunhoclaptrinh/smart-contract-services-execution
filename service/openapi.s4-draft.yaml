@@ -1,15 +1,15 @@
 openapi: 3.1.0
 info:
-  title: Execution S4 Draft
-  version: 0.1.0-draft
+  title: Execution S4
+  version: 1.0.0
   description: >-
-    Bản nháp chưa có route chạy. Payment lưu reservationId trước khi gọi và gửi lại đúng ID
-    cùng body khi thử lại. x-request-id chỉ dùng để theo dấu request.
+    Payment lưu reservationId trước khi gọi và gửi lại đúng ID cùng body khi thử lại.
+    Gọi trực tiếp Execution qua mạng dịch vụ. x-request-id dùng để theo dấu request.
 servers:
   - url: /api/v1
-x-implementation-status: DRAFT
+x-implementation-status: IMPLEMENTED
 security:
-  - paymentServiceIdentity: []
+  - paymentKey: []
 paths:
   /milestones/{milestoneId}/payment-reservations/{reservationId}:
     parameters:
@@ -19,6 +19,9 @@ paths:
       operationId: reserveMilestoneForPayment
       summary: Giữ mốc cho một lần lập lệnh chi
       x-delegated-permission: payments:transfer
+      security:
+        - paymentKey: []
+          bearer: []
       description: >-
         Yêu cầu ngữ cảnh người dùng thuộc bên mua, có quyền chuyển tiền và có phạm vi hợp đồng
         như API eligibility. Execution kiểm lại eligibility và quyết định đã lưu cho dữ kiện
@@ -119,14 +122,12 @@ paths:
         "409": { $ref: "#/components/responses/StateConflict" }
 components:
   securitySchemes:
-    paymentServiceIdentity:
-      type: http
-      scheme: bearer
-      description: >-
-        Danh tính nội bộ Payment theo tổ chức bên mua và lần giữ. Bearer là phương án trong
-        bản nháp. Cơ chế cấp, truyền ngữ cảnh người dùng và kiểm token khi job chạy lại
-        còn chờ TV1 và nhóm trưởng chốt.
-      x-implementation-status: PENDING_AUTH_CONTRACT
+    paymentKey:
+      type: apiKey
+      in: header
+      name: X-Payment-Key
+      description: Khóa nội bộ EXECUTION_PAYMENT_KEY dùng riêng giữa Payment và Execution.
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
   parameters:
     MilestoneId:
       in: path
@@ -155,7 +156,7 @@ components:
         application/problem+json:
           schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }
     Forbidden:
-      description: PERMISSION_DENIED, BUYER_ONLY hoặc CONTRACT_ACCESS_DENIED.
+      description: PAYMENT_SERVICE_REQUIRED, PERMISSION_DENIED, BUYER_ONLY hoặc CONTRACT_ACCESS_DENIED.
       content:
         application/problem+json:
           schema: { $ref: "./openapi.yaml#/components/schemas/Problem" }

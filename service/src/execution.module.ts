@@ -18,6 +18,12 @@ import { ExecutionsController } from "./executions/executions.controller";
 import { ExecutionsService } from "./executions/executions.service";
 import { MilestoneActionsController } from "./executions/milestone-actions.controller";
 import { MilestoneActionsService } from "./executions/milestone-actions.service";
+import { MilestoneEvaluationService } from "./executions/milestone-evaluation";
+import { AcceptanceService } from "./executions/acceptance";
+import { ContractLifecycleService } from "./executions/contract-lifecycle";
+import { LifecycleController } from "./executions/lifecycle.controller";
+import { PaymentReservationsController } from "./executions/payment-reservations.controller";
+import { PaymentReservationsService } from "./executions/payment-reservations";
 
 @Module({
   controllers: [
@@ -41,8 +47,18 @@ export class ExecutionModule {}
 
 @Module({
   imports: [ExecutionModule],
-  controllers: [MilestoneActionsController],
-  providers: [MilestoneActionsService],
+  controllers: [
+    MilestoneActionsController,
+    LifecycleController,
+    PaymentReservationsController,
+  ],
+  providers: [
+    MilestoneActionsService,
+    MilestoneEvaluationService,
+    AcceptanceService,
+    ContractLifecycleService,
+    PaymentReservationsService,
+  ],
 })
 class ExecutionApplicationModule {}
 
@@ -58,7 +74,11 @@ export const executionOptions: ServiceOptions = {
       await seedDemoExceptions(app.get(Repository));
     }
     if (process.env.BUS_URL) {
-      await app.get(ContractImportsService).subscribe(createBus());
+      const bus = createBus();
+      await app.get(ContractImportsService).subscribe(bus);
+      await app.get(MilestoneActionsService).subscribeVerification(bus);
+      await app.get(PaymentReservationsService).subscribe(bus);
     }
+    app.get(MilestoneEvaluationService).start();
   },
 };
