@@ -181,6 +181,8 @@ paths:
       description: >-
         Quản trị nhập lại gói đã ký. Signing gửi qua contract.activated.
         Consumer bỏ qua gói trùng theo contract.id và nội dung.
+        Gói v1 có thể chứa tám điều khoản chấm tùy chọn ở cấp hợp đồng và mốc.
+        Execution lưu nguyên các giá trị điều khoản đã ký.
       requestBody:
         required: true
         content:

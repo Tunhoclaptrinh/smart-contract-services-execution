@@ -9,8 +9,10 @@ import {
   bootstrapService,
   MemoryBus,
   newEvent,
+  OUTBOX,
   Repository,
   signActorToken,
+  withEvaluationTerms,
 } from "@sc/nest-common";
 import { executionOptions } from "../dist/execution.module.js";
 import { ContractImportsService } from "../dist/executions/contract-imports.service.js";
@@ -429,6 +431,65 @@ test("allows an administrator to import a valid package and refuses invalid or r
   assert.equal(Object.hasOwn(data.contract, "snapshot"), false);
 });
 
+test("imports explicit evaluation terms without changing false, zero or an empty condition", async () => {
+  const admin = { id: "u-admin", organizationId: "OPS", role: "SYSTEM_ADMIN" };
+  const pkg = signedPackage("APP-HTTP-POLICY");
+  const [milestone] = pkg.milestones;
+  Object.assign(milestone, {
+    approvalRoles: [],
+    requiredCondition: "",
+    holdOnOpenDispute: false,
+  });
+  const signed = withEvaluationTerms(pkg);
+  const send = (body) => request("/contract-imports", admin, "POST", body);
+
+  for (const invalidTerms of [
+    { autoReleaseAllowed: "false" },
+    { autoReleaseAllowed: null },
+  ]) {
+    const result = await send({
+      ...signed,
+      contract: { ...signed.contract, ...invalidTerms },
+    });
+    assert.equal(result.status, 422);
+    assert.equal(result.code, "PACKAGE_INVALID");
+  }
+  for (const invalidTerms of [
+    { ruleScope: " " },
+    { requiredCondition: null },
+    { conditionLogic: "ANY" },
+    { invoiceRequired: "false" },
+    { approvalRequired: 0 },
+    { approvalQuorum: -1 },
+    { approvalQuorum: Number.MAX_SAFE_INTEGER + 1 },
+    { holdOnOpenDispute: null },
+    { unexpectedPolicy: true },
+  ]) {
+    const result = await send({
+      ...signed,
+      milestones: [{ ...signed.milestones[0], ...invalidTerms }],
+    });
+    assert.equal(result.status, 422);
+    assert.equal(result.code, "PACKAGE_INVALID");
+  }
+
+  const imported = await send(signed);
+  assert.equal(imported.status, 201, JSON.stringify(imported));
+  const repo = app.get(Repository);
+  const contract = (await repo.list("contracts")).find(
+    ({ id }) => id === pkg.contract.id,
+  );
+  assert.deepEqual(contract.snapshot, signed);
+  const storedMilestone = (await repo.list("milestones")).find(
+    ({ id }) => id === `${pkg.contract.id}:1`,
+  );
+  const facts = evaluationFacts(contract, storedMilestone, []);
+  assert.equal(facts.contract.autoReleaseAllowed, false);
+  assert.equal(facts.milestone.requiredCondition, "");
+  assert.equal(facts.milestone.approvalQuorum, 0);
+  assert.equal(facts.milestone.holdOnOpenDispute, false);
+});
+
 test("reads signed member duties and their milestone scopes within the contract", async () => {
   const admin = { id: "u-admin", organizationId: "OPS", role: "SYSTEM_ADMIN" };
   const finance = { ...buyer, id: "u-finance", role: "FINANCE_APPROVER" };
@@ -503,7 +564,7 @@ test("returns unknown duties and scopes for demo members without a signed packag
 test("deduplicates activated contracts by package identity and parks an invalid event", async () => {
   const bus = new MemoryBus();
   await app.get(ContractImportsService).subscribe(bus);
-  const pkg = signedPackage("APP-EVENT-1");
+  const pkg = withEvaluationTerms(signedPackage("APP-EVENT-1"));
   const activate = (value) =>
     newEvent({
       source: "signing",
@@ -519,11 +580,11 @@ test("deduplicates activated contracts by package identity and parks an invalid 
   await bus.publish(invalid);
   assert.deepEqual(await bus.deadLetters("execution.contracts"), [invalid]);
   const repo = app.get(Repository);
-  assert.equal(
-    (await repo.list("contracts")).filter(({ id }) => id === pkg.contract.id)
-      .length,
-    1,
+  const contracts = (await repo.list("contracts")).filter(
+    ({ id }) => id === pkg.contract.id,
   );
+  assert.equal(contracts.length, 1);
+  assert.deepEqual(contracts[0].snapshot, pkg);
   assert.equal(
     (await repo.list("milestones")).filter(
       ({ contractId }) => contractId === pkg.contract.id,
@@ -1371,6 +1432,23 @@ test("tracks acceptance requests and applies the request time only when the buye
   try {
     const submit = await request(`${path}/evidence`, officer, "POST", doc);
     assert.equal(submit.status, 201, JSON.stringify(submit));
+    const verification = (await app.get(Repository).list(OUTBOX))
+      .map(({ event }) => event)
+      .find(
+        (event) =>
+          event.type === "verification.requested" &&
+          event.subject.id === submit.data.id,
+      );
+    assert.deepEqual(verification.actor, {
+      id: officer.id,
+      role: officer.role,
+      organizationId: officer.organizationId,
+    });
+    assert.deepEqual(verification.data, {
+      evidenceId: submit.data.id,
+      documentId: doc.documentId,
+      kind: "DOCUMENT",
+    });
     assert.equal(
       (await request(acceptance, officer)).data.requests[0].state,
       "OPEN",
