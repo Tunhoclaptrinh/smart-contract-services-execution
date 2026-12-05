@@ -59,6 +59,7 @@ sequenceDiagram
   participant S as execution
   participant D as Kho dữ liệu execution
   participant R as RabbitMQ
+  participant E as decision
   participant P as payment
   R->>S: contract.activated từ signing
   S->>S: Kiểm gói v1 và phát hiện gói đã nhập
@@ -82,6 +83,7 @@ sequenceDiagram
   S->>D: Ghi sự kiện, trạng thái mốc, audit và outbox trong cùng giao dịch
   S-->>W: 201 kèm mã sự kiện và trạng thái mốc
   S->>R: Relay phát evidence.submitted hoặc approval.recorded
+  S->>E: POST /internal/execution/evaluations với facts và notification.members
   W->>S: Mở hoặc xử lý tranh chấp mốc
   S->>D: Ghi sự kiện, điều kiện chặn và audit trong cùng giao dịch
   S->>R: Relay phát dispute.opened hoặc dispute.resolved
@@ -213,6 +215,11 @@ Contract chuẩn bị các giá trị trước khi ký theo `withEvaluationTerms
 `SIGNED_FACTS_UNAVAILABLE` trước khi gọi Decision. Lần giữ mới cho mốc `APP` thiếu chính sách trả
 `DECISION_CHANGED`, kể cả khi có quyết định cũ. Job so phiên bản trước khi cập nhật mốc. Bản ghi
 quyết định Data Pack vẫn lấy từ lần nhập.
+
+Adapter S3 gửi `{facts, notification: {members}}` tới `POST /api/v1/internal/execution/evaluations`.
+`notification.members` lấy `userId`, `side` và `milestones` từ gói đã ký. Phạm vi giữ các
+`sequence` gốc và gửi `null` khi nguồn chưa khai báo. Decision dùng thông tin này để chọn người
+nhận thông báo cho mốc đang chấm.
 
 Ngoại lệ BR-19 ghi đề xuất và quyết định thành hai sự kiện bất biến. Một chứng từ chỉ có một đề xuất mở.
 Chủ hợp đồng chọn chứng từ lịch sử bị đánh dấu sai thẩm quyền hoặc bất thường. Kiểm soát viên bên mua

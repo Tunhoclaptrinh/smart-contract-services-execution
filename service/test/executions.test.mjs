@@ -1799,7 +1799,7 @@ test(
   async (t) => {
     const uploads = new Map();
     const writes = [];
-    const failed = new Set();
+    const failed = new Map();
     let offline = true;
     const json = (res, data, status = 200) =>
       res
@@ -1814,24 +1814,25 @@ test(
     const decision = createServer(async (req, res) => {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
-      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      const target = body.contract.id.startsWith("APP-F1-");
+      const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const { facts } = payload;
+      const target = facts.contract.id.startsWith("APP-F1-");
       if (target && offline) {
-        failed.add(body.milestone.id);
+        failed.set(facts.milestone.id, payload);
         return json(res, { code: "STORAGE_UNAVAILABLE" }, 503);
       }
       const complete =
         target &&
-        body.events.some(
+        facts.events.some(
           ({ type, documentId }) =>
             type === "DELIVERY" && uploads.has(documentId),
         );
-      const { plannedVnd } = body.milestone;
+      const { plannedVnd } = facts.milestone;
       json(res, {
         success: true,
         data: {
-          contractId: body.contract.id,
-          milestoneId: body.milestone.id,
+          contractId: facts.contract.id,
+          milestoneId: facts.milestone.id,
           persisted: true,
           evaluationId: randomUUID(),
           decision: complete ? "RELEASE" : "HOLD",
@@ -1881,8 +1882,21 @@ test(
     await app.get(MilestoneActionsService).subscribeVerification(bus);
     for (let count = 1; count <= 5; count++) {
       const contractId = `APP-F1-${count}`;
-      await lifecycleFixture(contractId, ["DELIVERY"], true);
-      await storeEvaluationPolicy(contractId);
+      const pkg = signedPackage(contractId);
+      pkg.contract.approvalPolicy = "AUTO_IF_ALL_CONDITIONS";
+      pkg.milestones[0].approvalRoles = [];
+      pkg.members = [
+        { userId: buyer.id, side: "BUYER", duty: "EXECUTOR", milestones: [1] },
+        { userId: officer.id, side: "BUYER", duty: "REPRESENTATIVE" },
+        { userId: supplier.id, side: "SUPPLIER", duty: "EXECUTOR" },
+      ];
+      const imported = await request(
+        "/contract-imports",
+        lifecycleAdmin,
+        "POST",
+        withEvaluationTerms(pkg),
+      );
+      assert.equal(imported.status, 201, JSON.stringify(imported));
       const milestoneId = contractId + ":1";
       const documentId = randomUUID();
       const sha256 = createHash("sha256").update(milestoneId).digest("hex");
@@ -1929,6 +1943,18 @@ test(
     };
     await poll(() => failed.size === writes.length, 12_000);
     for (const { milestoneId } of writes) {
+      const payload = failed.get(milestoneId);
+      assert.deepEqual(Object.keys(payload).sort(), ["facts", "notification"]);
+      assert.equal(payload.facts.schema, "SCW_MILESTONE_FACTS_V1");
+      assert.equal(payload.facts.dryRun, false);
+      assert.equal(payload.facts.milestone.sequence, 1);
+      assert.deepEqual(payload.notification, {
+        members: [
+          { userId: buyer.id, side: "BUYER", milestones: [1] },
+          { userId: officer.id, side: "BUYER", milestones: null },
+          { userId: supplier.id, side: "SUPPLIER", milestones: null },
+        ],
+      });
       assert.equal(
         (await request(`/milestones/${milestoneId}`, buyer)).data.status,
         "PENDING_EVALUATION",
