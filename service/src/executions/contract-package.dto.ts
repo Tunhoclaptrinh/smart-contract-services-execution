@@ -14,7 +14,9 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   Min,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 
@@ -26,6 +28,7 @@ const DateOnly = () =>
   );
 const Vnd = () => Matches(VND_PATTERN);
 const Sha256 = () => Matches(/^[a-f0-9]{64}$/);
+const WhenDefined = () => ValidateIf((_object, value) => value !== undefined);
 
 class ContractDto {
   @Text() id!: string;
@@ -37,6 +40,7 @@ class ContractDto {
   @DateOnly() end!: string;
   @Text() approvalPolicy!: string;
   @IsOptional() @Text() legalProfile?: string;
+  @WhenDefined() @IsBoolean() autoReleaseAllowed?: boolean;
 }
 
 class PartyDto {
@@ -63,6 +67,17 @@ class MilestoneDto {
   @IsOptional() @Text() penaltyRatePct?: string;
   @IsOptional() @Text() maxPenaltyPct?: string;
   @IsOptional() @IsBoolean() latePenalty?: boolean;
+  @WhenDefined() @Matches(/\S/) ruleScope?: string;
+  @WhenDefined() @IsString() requiredCondition?: string;
+  @WhenDefined() @Equals("ALL") conditionLogic?: "ALL";
+  @WhenDefined() @IsBoolean() invoiceRequired?: boolean;
+  @WhenDefined() @IsBoolean() approvalRequired?: boolean;
+  @WhenDefined()
+  @IsInt()
+  @Min(0)
+  @Max(Number.MAX_SAFE_INTEGER)
+  approvalQuorum?: number;
+  @WhenDefined() @IsBoolean() holdOnOpenDispute?: boolean;
 }
 
 class MemberDto {

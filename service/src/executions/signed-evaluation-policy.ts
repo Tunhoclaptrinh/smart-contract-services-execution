@@ -11,19 +11,12 @@ type EvaluationPolicy = {
   holdOnOpenDispute: boolean;
 };
 
-// The v1 importer does not carry these terms. Require explicit values until
-// the signed package provides an approved mapping.
-type ContractTerms = ContractPackageV1["contract"] &
-  Partial<Pick<EvaluationPolicy, "autoReleaseAllowed">>;
-type MilestoneTerms = ContractPackageV1["milestones"][number] &
-  Partial<Omit<EvaluationPolicy, "autoReleaseAllowed">>;
-
 export function signedEvaluationPolicy(
   snapshot: ContractPackageV1 | undefined,
   sequence: number,
 ): EvaluationPolicy | undefined {
-  const contract: ContractTerms | undefined = snapshot?.contract;
-  const milestone: MilestoneTerms | undefined = snapshot?.milestones.find(
+  const contract = snapshot?.contract;
+  const milestone = snapshot?.milestones.find(
     (terms) => terms.sequence === sequence,
   );
   if (!contract || !milestone) return undefined;
