@@ -59,6 +59,7 @@ sequenceDiagram
   participant S as execution
   participant D as Kho dữ liệu execution
   participant R as RabbitMQ
+  participant E as decision
   participant P as payment
   R->>S: contract.activated từ signing
   S->>S: Kiểm gói v1 và phát hiện gói đã nhập
@@ -82,6 +83,7 @@ sequenceDiagram
   S->>D: Ghi sự kiện, trạng thái mốc, audit và outbox trong cùng giao dịch
   S-->>W: 201 kèm mã sự kiện và trạng thái mốc
   S->>R: Relay phát evidence.submitted hoặc approval.recorded
+  S->>E: POST /internal/execution/evaluations với facts và notification.members
   W->>S: Mở hoặc xử lý tranh chấp mốc
   S->>D: Ghi sự kiện, điều kiện chặn và audit trong cùng giao dịch
   S->>R: Relay phát dispute.opened hoặc dispute.resolved
@@ -122,7 +124,7 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 
 | Phương thức, đường dẫn | Quyền | Lỗi nghiệp vụ |
 | --- | --- | --- |
-| `POST /contract-imports` (đã triển khai) | `contract-imports:create` của `SYSTEM_ADMIN`, signing gửi bằng sự kiện | 403 `PERMISSION_DENIED`, 409 `ALREADY_IMPORTED`, 422 `PACKAGE_INVALID` |
+| `POST /contract-imports` (đã triển khai) | `contract-imports:create` của `SYSTEM_ADMIN`, signing gửi bằng sự kiện | 403 `PERMISSION_DENIED`, 409 `ALREADY_IMPORTED`, 422 `PACKAGE_INVALID` khi gói sai cấu trúc, có trường lạ hoặc điều khoản chấm không hợp lệ |
 | `GET /executions` (đã triển khai) | `contracts:read` và đúng bên, thành viên hoặc kiểm soát viên của tổ chức | 400 `INVALID_NUMBER:limit`, 401 `AUTHENTICATION_REQUIRED`, 403 `PERMISSION_DENIED` |
 | `GET /executions/{contractId}` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
 | `GET /executions/{contractId}/members` (đã triển khai) | `contracts:read` và trong phạm vi | 401 `AUTHENTICATION_REQUIRED`, 404 `CONTRACT_NOT_FOUND`, 403 `CONTRACT_ACCESS_DENIED` hoặc `PERMISSION_DENIED` |
@@ -205,13 +207,19 @@ cục bộ chấm lại đủ 5 mốc sau khoảng 10,4 giây kể từ khi Deci
 dùng fixture có chính sách tường minh để kiểm tra nhánh phục hồi.
 
 Execution lấy `signedOn` từ `document.sealedAt` của Signing và đổi sang ngày
-`Asia/Ho_Chi_Minh`. Gói ký v1 hiện thiếu `autoReleaseAllowed` ở cấp hợp đồng và
-`ruleScope`, `requiredCondition`, `conditionLogic`, `invoiceRequired`, `approvalRequired`,
-`approvalQuorum`, `holdOnOpenDispute` ở cấp mốc. Các trường này cần được cung cấp tường minh
-từ chính sách đã ký khi hợp đồng gói ký được cập nhật. Gói thiếu trường vẫn nhập được để theo dõi
-nghiệp vụ, nhưng adapter trả `SIGNED_FACTS_UNAVAILABLE` trước khi gọi Decision. Lần giữ mới cho mốc
-`APP` thiếu chính sách trả `DECISION_CHANGED`, kể cả khi có quyết định cũ. Job so phiên bản trước khi
-cập nhật mốc. Bản ghi quyết định Data Pack vẫn lấy từ lần nhập.
+`Asia/Ho_Chi_Minh`. API nhập gói và consumer `contract.activated` lưu nguyên giá trị
+`contract.autoReleaseAllowed` cùng bảy trường của từng mốc `ruleScope`, `requiredCondition`,
+`conditionLogic`, `invoiceRequired`, `approvalRequired`, `approvalQuorum`, `holdOnOpenDispute`.
+Contract chuẩn bị các giá trị trước khi ký theo `withEvaluationTerms`. Các trường có thể vắng mặt
+để tương thích với gói v1 cũ. Khi một mốc thiếu chính sách tường minh, bộ chuyển đổi trả
+`SIGNED_FACTS_UNAVAILABLE` trước khi gọi Decision. Lần giữ mới cho mốc `APP` thiếu chính sách trả
+`DECISION_CHANGED`, kể cả khi có quyết định cũ. Job so phiên bản trước khi cập nhật mốc. Bản ghi
+quyết định Data Pack vẫn lấy từ lần nhập.
+
+Adapter S3 gửi `{facts, notification: {members}}` tới `POST /api/v1/internal/execution/evaluations`.
+`notification.members` lấy `userId`, `side` và `milestones` từ gói đã ký. Phạm vi giữ các
+`sequence` gốc và gửi `null` khi nguồn chưa khai báo. Decision dùng thông tin này để chọn người
+nhận thông báo cho mốc đang chấm.
 
 Ngoại lệ BR-19 ghi đề xuất và quyết định thành hai sự kiện bất biến. Một chứng từ chỉ có một đề xuất mở.
 Chủ hợp đồng chọn chứng từ lịch sử bị đánh dấu sai thẩm quyền hoặc bất thường. Kiểm soát viên bên mua
@@ -408,6 +416,10 @@ mỗi lần nhập có thay đổi. Các CSV nằm trong checkout CodeCash.
 | `evidence.submitted` và `approval.recorded` qua outbox, audit từ chassis | `contract.activated` v1, trường `data.package`, từ `signing`. Queue `execution.contracts` bỏ qua gói trùng và đưa gói lỗi vào DLQ sau thử lại. |
 | `verification.requested` cho từng tệp đã nộp | `evidence.verified`, `evidence.rejected` từ Signing trong hàng đợi `execution.evidence-verifications`. |
 |  | `payment.settled` từ Payment trong hàng đợi `execution.payments`. |
+
+Trong `verification.requested` v1, `actor.id` là ID người nộp chứng từ từ JWT của lượt nộp.
+`subject.id` và `data.evidenceId` cùng trỏ đến bản ghi chứng từ của Execution. `data.documentId`
+trỏ đến tệp do Signing quản lý, và `data.kind` là `DOCUMENT`.
 
 ## Nguồn CodeCash
 

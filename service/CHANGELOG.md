@@ -5,6 +5,10 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Gửi dữ kiện mốc và thông tin thành viên từ gói ký trong phong bì S3 của Decision.
+
+- Nhận và lưu tám điều khoản chấm tường minh trong gói đã ký v1 qua API nhập gói và sự kiện `contract.activated`.
+
 - Thêm `GET /exceptions` cho bảng tổng hợp TV6, lọc theo phạm vi hợp đồng của người gọi và giữ lịch sử xử lý.
 
 - Thêm đề nghị nghiệm thu, phụ lục thay đổi lịch và biên bản thanh lý.

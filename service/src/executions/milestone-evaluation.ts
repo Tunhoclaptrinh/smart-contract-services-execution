@@ -348,6 +348,13 @@ export class MilestoneEvaluationService implements OnModuleDestroy {
   ) {
     const key = process.env.EXECUTION_DECISION_KEY;
     if (!key) throw new ConflictException("EVALUATION_NOT_CONFIGURED");
+    const facts = evaluationFacts(contract, milestone, events, simulation);
+    const members =
+      contract.snapshot?.members?.map(({ userId, side, milestones }) => ({
+        userId,
+        side,
+        milestones: milestones ?? null,
+      })) ?? [];
     const result = await ServiceClient.fromEnv("decision", {
       timeoutMs: 2000,
       retries: 0,
@@ -359,7 +366,7 @@ export class MilestoneEvaluationService implements OnModuleDestroy {
       }
     >("/internal/execution/evaluations", {
       headers: { "x-execution-key": key },
-      body: evaluationFacts(contract, milestone, events, simulation),
+      body: { facts, notification: { members } },
     });
     if (
       result.milestoneId !== milestone.id ||
