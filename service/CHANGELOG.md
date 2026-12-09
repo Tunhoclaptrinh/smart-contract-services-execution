@@ -5,6 +5,8 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Job chấm mốc ưu tiên mốc chưa từng lỗi, rồi tới mốc chờ lâu nhất. Trước đây vài chục mốc lỗi cố định chiếm hết lượt 6 mốc và mốc mới không bao giờ được chấm. Mốc thiếu dữ kiện đã ký (không bao giờ chấm được) không vào hàng đợi nữa.
+
 - Gửi dữ kiện mốc và thông tin thành viên từ gói ký trong phong bì S3 của Decision.
 
 - Nhận và lưu tám điều khoản chấm tường minh trong gói đã ký v1 qua API nhập gói và sự kiện `contract.activated`.

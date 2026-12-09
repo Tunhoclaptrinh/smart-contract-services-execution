@@ -424,9 +424,20 @@ export class MilestoneEvaluationService implements OnModuleDestroy {
         .filter(
           (m) =>
             contracts.has(m.contractId) &&
+            // Without signed evaluation facts the milestone can never be evaluated.
+            !!signedEvaluationPolicy(
+              contracts.get(m.contractId)!.snapshot,
+              m.sequence,
+            ) &&
             !locked.has(m.status) &&
             (m.version !== m.decisionVersion || !m.decision?.decisionSha256) &&
             (this.retryAfter.get(m.id) ?? 0) <= Date.now(),
+        )
+        // Milestones that never failed go first, then the longest waiting: otherwise a few dozen
+        // permanently failing ones fill every batch and newer milestones are never evaluated.
+        .sort(
+          (a, b) =>
+            (this.retryAfter.get(a.id) ?? 0) - (this.retryAfter.get(b.id) ?? 0),
         )
         .slice(0, 6);
       if (!candidates.length) return;
