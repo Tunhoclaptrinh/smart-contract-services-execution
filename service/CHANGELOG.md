@@ -5,6 +5,8 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 
 ## Chưa phát hành
 
+- Chặn tự duyệt lúc chạy (BR-A07): người được giao thực hiện mốc trong gói ký, hoặc đã nộp chứng từ của mốc, phê duyệt mốc đó bị 409 `SELF_APPROVAL_FORBIDDEN`. Trước đây chỉ kiểm lúc soạn, nên một tài khoản thứ hai cùng vai chủ hợp đồng vẫn tự duyệt được.
+
 - Job chấm mốc ưu tiên mốc chưa từng lỗi, rồi tới mốc chờ lâu nhất. Trước đây vài chục mốc lỗi cố định chiếm hết lượt 6 mốc và mốc mới không bao giờ được chấm. Mốc thiếu dữ kiện đã ký (không bao giờ chấm được) không vào hàng đợi nữa.
 
 - Gửi dữ kiện mốc và thông tin thành viên từ gói ký trong phong bì S3 của Decision.

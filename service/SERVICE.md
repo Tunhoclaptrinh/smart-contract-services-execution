@@ -144,7 +144,7 @@ Chi tiết ở `service/openapi.yaml`. Mỗi endpoint có ít nhất một lỗi
 | `POST /milestones/{id}/evidence` (đã triển khai) | bên có thẩm quyền, trong phạm vi hợp đồng | 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, `MILESTONE_LOCKED`, 422 `INVOICE_INVALID`, `INVOICE_AMOUNT_MISMATCH` |
 | `POST /milestones/{id}/evidence/batch` | cùng quyền với nộp từng chứng từ | 400 nếu danh sách rỗng hoặc sai cấu trúc, 403 `NOT_AUTHORIZED_PARTY`, 409 `DUPLICATE_EVIDENCE`, 422 `INVOICE_AMOUNT_MISMATCH` |
 | `POST /milestones/{id}/approval-info-requests` | `approvals:vote` và đúng vai trò bên mua | 400 nếu thiếu nội dung, 403 `ROLE_NOT_REQUIRED`, 409 `MILESTONE_LOCKED` |
-| `POST /milestones/{id}/approvals` (đã triển khai) | vai trò bắt buộc của bên mua, trong phạm vi hợp đồng | 409 `ALREADY_APPROVED_BY_ROLE`, `MILESTONE_NOT_READY`, 403 `ROLE_NOT_REQUIRED` |
+| `POST /milestones/{id}/approvals` (đã triển khai) | vai trò bắt buộc của bên mua, trong phạm vi hợp đồng | 409 `ALREADY_APPROVED_BY_ROLE`, `SELF_APPROVAL_FORBIDDEN` (người được giao thực hiện mốc hoặc đã nộp chứng từ của mốc, BR-A07), `MILESTONE_NOT_READY`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/rejections` (đã triển khai) | vai trò duyệt bên mua | 409 `ALREADY_VOTED`, 403 `ROLE_NOT_REQUIRED` |
 | `POST /milestones/{id}/disputes`, `POST /disputes/{id}/resolution` (đã triển khai) | mở theo bên, xử lý do chủ hợp đồng hoặc pháp chế bên mua | 409 `DISPUTE_ALREADY_OPEN`, `DISPUTE_NOT_OPEN`, 403 `CANNOT_RESOLVE_DISPUTE` |
 | `GET /milestones/{id}/exceptions` (đã triển khai) | `exceptions:read` và trong phạm vi hợp đồng | 403 `CONTRACT_ACCESS_DENIED`, 404 `MILESTONE_NOT_FOUND` |
