@@ -455,6 +455,34 @@ function disputePending(eventId: string) {
   return `DISPUTE:${eventId}`;
 }
 
+/**
+ * BR-A07 at run time: whoever carries out a milestone, by the duties both parties signed or by
+ * having submitted its evidence, does not approve it. The draft check alone leaves room for a
+ * second account with the approver's role.
+ */
+function carriesOut(
+  actor: Actor,
+  milestone: MilestoneRecord,
+  contract: ContractRecord,
+  events: StoredEvent[],
+) {
+  return (
+    !!contract.snapshot?.members.some(
+      (member) =>
+        member.userId === actor.id &&
+        member.duty === "EXECUTOR" &&
+        member.milestones?.includes(milestone.sequence),
+    ) ||
+    events.some(
+      (event) =>
+        event.kind === "EVIDENCE" &&
+        event.milestoneId === milestone.id &&
+        "actorId" in event &&
+        event.actorId === actor.id,
+    )
+  );
+}
+
 @Injectable()
 export class MilestoneActionsService {
   constructor(
@@ -799,7 +827,7 @@ export class MilestoneActionsService {
   }
 
   approve(actor: Actor, id: string, input: ApprovalInput) {
-    return this.record(actor, id, (milestone, contract) => {
+    return this.record(actor, id, (milestone, contract, events) => {
       const condition = milestone.pending.find(
         ({ kind, subject, side }) =>
           kind === "APPROVAL" && subject === actor.role && side === "BUYER",
@@ -808,6 +836,8 @@ export class MilestoneActionsService {
         throw new ForbiddenException("ROLE_NOT_REQUIRED");
       if (condition.state === "DONE")
         throw new ConflictException("ALREADY_APPROVED_BY_ROLE");
+      if (carriesOut(actor, milestone, contract, events))
+        throw new ConflictException("SELF_APPROVAL_FORBIDDEN");
       if (
         condition.state !== "BLOCKING" ||
         milestone.status !== "WAITING_APPROVAL"

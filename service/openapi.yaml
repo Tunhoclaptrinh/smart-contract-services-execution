@@ -1080,7 +1080,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     VoteConflict:
-      description: Vai trò đã ghi ý kiến (`ALREADY_APPROVED_BY_ROLE`, BR-B05), chưa đến lượt (`MILESTONE_NOT_READY`) hoặc mốc đã khóa (`MILESTONE_LOCKED`).
+      description: Vai trò đã ghi ý kiến (`ALREADY_APPROVED_BY_ROLE`, BR-B05), người thực hiện mốc tự duyệt (`SELF_APPROVAL_FORBIDDEN`, BR-A07), chưa đến lượt (`MILESTONE_NOT_READY`) hoặc mốc đã khóa (`MILESTONE_LOCKED`).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

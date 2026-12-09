@@ -546,6 +546,44 @@ test("reads signed member duties and their milestone scopes within the contract"
   }
 });
 
+test("refuses an approval from the member who carries out the milestone (BR-A07)", async () => {
+  const admin = { id: "u-admin", organizationId: "OPS", role: "SYSTEM_ADMIN" };
+  const secondOwner = { ...buyer, id: "u-owner-2" };
+  const pkg = signedPackage("APP-SOD-1");
+  pkg.members = [
+    { userId: buyer.id, side: "BUYER", duty: "EXECUTOR", milestones: [1] },
+    {
+      userId: secondOwner.id,
+      side: "BUYER",
+      duty: "APPROVER",
+      milestones: [1],
+    },
+    { userId: supplier.id, side: "SUPPLIER", duty: "REPRESENTATIVE" },
+  ];
+  pkg.milestones[0].requiredEvents = ["CONTRACT_SIGNED"];
+  const imported = await get("/contract-imports", admin, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(pkg),
+  });
+  assert.equal(imported.status, 201, await imported.text());
+  const { data: execution } = await (
+    await get(`/executions/${pkg.contract.id}`, buyer)
+  ).json();
+  const path = `/milestones/${encodeURIComponent(execution.milestones[0].id)}/approvals`;
+  const approve = (actor) =>
+    get(path, actor, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+  const self = await approve(buyer);
+  assert.equal(self.status, 409, await self.clone().text());
+  assert.equal((await self.json()).code, "SELF_APPROVAL_FORBIDDEN");
+  const other = await approve(secondOwner);
+  assert.equal(other.status, 201, await other.clone().text());
+});
+
 test("returns unknown duties and scopes for demo members without a signed package", async () => {
   const response = await get("/executions/CT0103/members", buyer);
   assert.equal(response.status, 200);
