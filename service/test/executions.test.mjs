@@ -179,7 +179,7 @@ test("keeps contract records out of the generic resource listing", async () => {
   assert.deepEqual((await response.json()).data.items, []);
 });
 
-test("returns only the requested contract's milestones in sequence with CodeCash amounts and states", async () => {
+test("returns only the requested contract's milestones in sequence with the seeded amounts and states", async () => {
   for (const [actor, id, expected] of [
     [
       buyer,

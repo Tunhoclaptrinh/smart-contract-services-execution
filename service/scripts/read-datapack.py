@@ -1,4 +1,4 @@
-"""Read the original CodeCash dataset and run its WORKFLOW rules for the local seed."""
+"""Read the Data Pack and run the scoring engine's WORKFLOW rules for the local seed."""
 
 import json
 import sys

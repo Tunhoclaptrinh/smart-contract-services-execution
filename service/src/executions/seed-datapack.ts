@@ -108,7 +108,7 @@ function seedContract(row: Row, parties: DataPack["parties"]): ContractRecord {
   };
 }
 
-/** CodeCash responsibility conditions use the evidence and quorum already checked by the engine. */
+/** Responsibility conditions use the evidence and quorum already checked by the engine. */
 function conditions(
   row: Row,
   result: Evaluation,
