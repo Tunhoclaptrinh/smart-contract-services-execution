@@ -8,7 +8,7 @@ const demoSupplierId = "S015";
 
 export async function seedDemoContracts(repository: Repository) {
   const now = new Date().toISOString();
-  // Signed demo contracts CT0103 and CT0104 from CodeCash's domain/seed.ts.
+  // Signed demo contracts CT0103 and CT0104 used for the local demo.
   const signedContracts = [
     {
       id: "CT0103",

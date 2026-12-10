@@ -33,7 +33,7 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 - Thêm API đọc thành viên, nhiệm vụ và phạm vi mốc từ gói hợp đồng đã ký.
 - Thêm cấu hình chạy stack cục bộ với database execution riêng, RabbitMQ và đăng nhập thật.
   Tắt nạp dữ liệu và tài khoản demo trong project này.
-- Nạp Data Pack cục bộ với 405 trạng thái mốc từ engine CodeCash và lịch sử gắn mốc. Hỗ trợ chạy
+- Nạp Data Pack cục bộ với 405 trạng thái mốc từ engine chấm điểm và lịch sử gắn mốc. Hỗ trợ chạy
   lại và nâng dữ liệu demo đã nhập theo gói v1 còn nguyên.
 - Thêm kiểm tra điều kiện chi theo trạng thái mốc đã lưu, API đọc chứng từ và lịch sử, thao tác
   từ chối và luồng mở, yêu cầu bổ sung, giải quyết tranh chấp trên stack thật.
@@ -45,7 +45,7 @@ cha), không ghi vào đó để khỏi xung đột khi đồng bộ.
 - Thêm bản nháp hợp đồng REST và `GET /api/v1/executions` với xác thực, phạm vi hợp đồng, tìm kiếm
   và phân trang.
 - Thêm hai hợp đồng mẫu khi bật `EXECUTION_DEMO_DATA` và kiểm thử HTTP cho danh sách execution.
-- Thêm `GET /api/v1/executions/{contractId}` và bảy mốc demo từ CodeCash với trạng thái, hạn,
+- Thêm `GET /api/v1/executions/{contractId}` và bảy mốc demo với trạng thái, hạn,
   số tiền theo đồng và các điều kiện của mốc.
 - Thêm `GET /api/v1/milestones/{id}` và `GET /api/v1/tasks` với kiểm phạm vi hợp đồng.
 - Thêm nhập gói đã ký v1 qua `POST /api/v1/contract-imports` và `contract.activated` với kiểm tra

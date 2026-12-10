@@ -25,7 +25,7 @@ Mỗi tệp trong `service/src` một dòng: làm gì. AI đọc bảng này tha
 | `executions/contracts.ts` | Kiểu dữ liệu hợp đồng và các trường trả về web |
 | `executions/demo.ts` | Nạp hai hợp đồng demo đã ký và bảy mốc trong một giao dịch |
 | `executions/demo-exceptions.ts` | Nạp hợp đồng mẫu ngoại lệ khi bật `EXECUTION_EXCEPTION_DEMO` |
-| `executions/demo-milestones.ts` | Trạng thái và điều kiện của bảy mốc từ seed CodeCash |
+| `executions/demo-milestones.ts` | Trạng thái và điều kiện của bảy mốc demo |
 | `executions/seed-datapack.ts` | Nạp hợp đồng, trạng thái mốc và sự kiện lịch sử của Data Pack theo một giao dịch |
 | `executions/datapack-event.ts` | Kiểu bản ghi sự kiện lịch sử và collection `events` |
 | `executions/milestones.ts` | Kiểu bản ghi mốc và các trường mốc trả về web |
@@ -169,7 +169,7 @@ Data Pack không có snapshot, API trả danh sách đã lưu với `duty` và `
 Quyền thao tác của người gọi vẫn được kiểm tại API nghiệp vụ tương ứng. OpenAPI có ví dụ lấy
 từ kiểm thử HTTP với hợp đồng `APP-MEMBERS-1`.
 
-Kiểm tra điều kiện chi đọc trạng thái đã lưu. Theo nghiệp vụ CodeCash §3 và §9, cả RELEASE
+Kiểm tra điều kiện chi đọc trạng thái đã lưu. Theo nghiệp vụ §3 và §9, cả RELEASE
 (`ELIGIBLE_FOR_PAYMENT`) lẫn PENALTY (`PAID_WITH_PENALTY`) đều có thể lập lệnh nếu hợp đồng
 còn hiệu lực và không có điều kiện chặn nghiệp vụ. Payment cần tiếp tục khoá mốc và đối chiếu quyết
 định trong S4. API chỉ trả mã mốc, mã hợp đồng, trạng thái và cờ `eligible`.
@@ -230,7 +230,7 @@ qua hồ sơ có trạng thái `APPROVED`. Đề xuất đang chờ duyệt vào
 
 Bảng TV6 đọc `GET /exceptions` trực tiếp, không cần tra mã mốc trước. API trả thông tin hợp đồng,
 mốc và tiền dự kiến theo đồng, chứng từ đủ điều kiện, lịch sử đề xuất và quyết định. Ba nhóm
-`OPEN`, `PROPOSED`, `DECIDED` dùng cùng logic của hàng đợi CodeCash. Khi lần nhập lịch sử không
+`OPEN`, `PROPOSED`, `DECIDED` dùng cùng logic hàng đợi ngoại lệ. Khi lần nhập lịch sử không
 lưu bản chấm thì `evaluation` là `null`; cột Lý do dùng `reasonCode` nếu xác định được từ điều kiện
 chặn đã lưu. Phân trang, tổng số và thống kê theo trạng thái đều tính trong phạm vi người gọi.
 
@@ -252,10 +252,10 @@ với phiếu giả định của người có lượt duyệt. Bật luồng b�
 và Decision. Bản ghi metadata cũ vẫn đọc được dưới trạng thái `UNVERIFIED`. Khi bật yêu cầu
 tệp gốc, điều kiện tương ứng của mốc đang thực hiện mở lại để người dùng nộp tệp.
 
-Luồng nộp nhiều chứng từ giữ hành vi của CodeCash (`domain/actions/evidence.ts`, BR-B03,
-BR-B08, BR-B11, BR-B13). Giao dịch ghi cả danh sách, điều kiện mốc, audit và outbox. Một
+Luồng nộp nhiều chứng từ theo BR-B03,
+BR-B08, BR-B11, BR-B13. Giao dịch ghi cả danh sách, điều kiện mốc, audit và outbox. Một
 chứng từ hoặc hóa đơn lỗi sẽ hoàn tác cả lần nộp, để người dùng sửa biểu mẫu và gửi lại.
-Yêu cầu bổ sung trong lúc phê duyệt theo `domain/actions/approvals.ts` (BR-B05) ghi vào lịch
+Yêu cầu bổ sung trong lúc phê duyệt theo BR-B05 ghi vào lịch
 sử và audit mà không thay đổi quyết định hoặc điều kiện mốc.
 
 ## Chạy với database mới trên máy local
@@ -380,7 +380,7 @@ ghi trong collection `events` của PostgreSQL.
 
 ## Seed Data Pack cục bộ
 
-Từ thư mục `btl-backend-execution`, cần Python và checkout `../codecash`. Chọn database
+Từ thư mục `btl-backend-execution`, cần Python và bản chép engine chấm điểm (thư mục chứa `apps/engine`). Chọn database
 execution của stack local đang dùng. Ví dụ sau áp dụng khi PostgreSQL demo mở cổng 5432 trên host.
 
 ```powershell
@@ -388,15 +388,15 @@ pnpm.cmd build
 $env:STORAGE_DRIVER = 'postgres'
 $env:DATABASE_URL = 'postgres://execution:execution-dev@127.0.0.1:5432/execution'
 $env:PG_SCHEMA = 'execution'
-$pack = (Resolve-Path ../codecash/BangD-Case4/DataPack-CASE4_SmartContractWorkflow/01_data).Path
+$pack = (Resolve-Path <thư mục 01_data của Data Pack>).Path
+$env:SCORING_ENGINE_DIR = '<thư mục engine chấm điểm>'
 pnpm.cmd --filter @sc/execution-service seed:datapack $pack
 ```
 
-Tham số đầu cũng nhận thư mục gốc Data Pack. Tham số thứ hai là đường dẫn checkout CodeCash
-khi bố trí thư mục khác mặc định. Biến `PYTHON` chọn chương trình Python. Với kho file, dừng tiến
+Tham số đầu cũng nhận thư mục gốc Data Pack. Đường dẫn engine chấm điểm lấy từ tham số thứ hai hoặc biến `SCORING_ENGINE_DIR`. Biến `PYTHON` chọn chương trình Python. Với kho file, dừng tiến
 trình execution trước khi seed và dùng cùng `DATA_DIR` cho seed và service.
 
-Lệnh đọc dữ liệu giả lập và dùng engine CodeCash với cấu hình `WORKFLOW` để lấy kết quả sau toàn
+Lệnh đọc dữ liệu giả lập và dùng engine chấm điểm với cấu hình `WORKFLOW` để lấy kết quả sau toàn
 bộ lịch sử trong pack. Có 100 hợp đồng, 405 mốc và 1.134 sự kiện. Trạng thái `PLANNED` trong CSV là
 trạng thái khởi đầu. Kết quả chạy được lưu cùng điều kiện chứng từ, phê duyệt và tham chiếu tranh
 chấp. Tiền được chuyển chính xác sang chuỗi đồng nguyên. Lịch sử và danh sách tranh chấp đọc qua
@@ -407,7 +407,7 @@ Chạy lại trả số bản ghi thêm bằng 0 và giữ nguyên mốc đã th
 script nhập gói v1 của repo cha, lệnh nhận diện gói mẫu bằng mã tài liệu và dấu băm, giữ nguyên ID
 mốc và bổ sung lịch sử, trạng thái cho mốc chưa sửa. Nếu gặp hợp đồng hoặc mốc xung đột, toàn bộ
 lần nhập được hoàn tác. Lệnh chạy thủ công, từ chối môi trường production và ghi một mục audit cho
-mỗi lần nhập có thay đổi. Các CSV nằm trong checkout CodeCash.
+mỗi lần nhập có thay đổi. Các CSV nằm trong Data Pack.
 
 ## Sự kiện
 
@@ -421,55 +421,39 @@ Trong `verification.requested` v1, `actor.id` là ID người nộp chứng từ
 `subject.id` và `data.evidenceId` cùng trỏ đến bản ghi chứng từ của Execution. `data.documentId`
 trỏ đến tệp do Signing quản lý, và `data.kind` là `DOCUMENT`.
 
-## Nguồn CodeCash
-
-Tệp trong `../codecash` chuyển vào service này (xem `docs/DOI_CHIEU_CODECASH.md`), và đã chuyển chưa.
-
-| Tệp cũ | Sang | Trạng thái |
-| --- | --- | --- |
-| `domain/views/contracts.ts` (`contractList`), `domain/lists.ts` (`listContracts`) | `executions.service.ts` | Đã chuyển phần danh sách, tìm kiếm và phân trang |
-| `domain/views/contracts.ts` (`contractOverview`), `domain/context.ts` (`contract`, `milestoneRow`) | `executions.service.ts`, `milestones.ts` | Đã chuyển phần đọc hợp đồng, đọc mốc theo quyền và xếp mốc theo thứ tự |
-| `domain/views/tasks.ts` (`taskInbox`) | `tasks.ts` | Đã chuyển nhóm việc của các mốc thực hiện dựa trên điều kiện đã lưu |
-| `domain/context.ts` (`canSee`, `contractRow`), `domain/records.ts` | `executions.service.ts`, `contracts.ts` | Đã chuyển các trường danh sách và phạm vi xem |
-| `domain/actions/acceptance.ts`, `amendments.ts`, `liquidation.ts` | `acceptance.ts`, `contract-lifecycle.ts` | Ngày nghiệm thu theo đề nghị, phụ lục lịch có hiệu lực và thanh lý theo số liệu chốt |
-| `domain/seed.ts`, `domain/factory.ts` (`milestonesFor`), `domain/views/responsibility.ts` (`pendingItems`) | `demo.ts`, `demo-milestones.ts` | Đã chuyển hai hợp đồng và bảy mốc cùng bản chụp điều kiện sau khi chấm bằng WORKFLOW |
-| `domain/datapack.ts` (`loadDataPack`), `domain/views/responsibility.ts`, `apps/engine/codecash_engine/pipeline.py` (`evaluate_all`) | `service/scripts/read-datapack.py`, `seed-datapack.ts` | Đọc Data Pack ngoài repo, dùng lại bộ chấm CodeCash và chiếu kết quả sang dữ liệu execution |
-
 ## Rà soát nghiệp vụ
 
-Chỗ mã cũ lệch, thiếu so với `../codecash/docs/NGHIEP_VU.md`, và đã xử lý thế nào.
+Chỗ mã lệch hoặc thiếu so với thiết kế, và đã xử lý thế nào.
 
-- `NGHIEP_VU.md` §2.2, §9.5 và lớp quyền dữ liệu trong thiết kế BTL §2. CodeCash lọc chủ yếu theo
-  tổ chức. Danh sách execution kiểm thêm thành viên theo bên của gói hợp đồng. Kiểm soát viên vẫn
+- Nghiệp vụ §2.2, §9.5 và lớp quyền dữ liệu trong thiết kế BTL §2. Danh sách execution kiểm thêm thành viên theo bên của gói hợp đồng. Kiểm soát viên vẫn
   đọc hợp đồng của chính tổ chức mình theo §2.2.
 - BR-A01, BR-A06 và BR-A07. Đọc phân công từ gói đã ký dùng cùng phạm vi với chi tiết hợp đồng.
   API giữ nhiệm vụ và phạm vi đã lưu, còn quyền thao tác tiếp tục theo vai trò và phạm vi người gọi.
-- `NGHIEP_VU.md` §9.3, §14.4. CodeCash tính trạng thái tổng hợp từ kết quả các mốc. Danh sách đầu
+- Nghiệp vụ §9.3, §14.4. Trạng thái tổng hợp tính từ kết quả các mốc. Danh sách đầu
   tiên trả trường `lifecycle` đã lưu. Trạng thái tổng hợp sẽ được bổ sung khi kết nối decision.
-- `NGHIEP_VU.md` §14.3, §14.13. API Chi tiết mốc và Việc cần làm dùng trạng thái và điều kiện đã lưu.
+- Nghiệp vụ §14.3, §14.13. API Chi tiết mốc và Việc cần làm dùng trạng thái và điều kiện đã lưu.
   Việc theo nhóm `MINE`, `UPCOMING`, `WAITING` giữ thứ tự ưu tiên theo nhóm và hạn. Hộp việc
   có mục nghiệm thu quá hạn, xem xét phụ lục, lập và xác nhận thanh lý.
-- `NGHIEP_VU.md` §9.2, §14.3. Chú thích seed cũ gọi mốc đầu `CT0104` là đã chi. Seed thực tế chưa
+- Nghiệp vụ §9.2, §14.3. Chú thích seed gọi mốc đầu `CT0104` là đã chi. Seed thực tế chưa
   có lệnh chi cho mốc, nên dữ liệu demo giữ `ELIGIBLE_FOR_PAYMENT` theo kết quả chấm.
 - BR-A05 và S2 trong thiết kế BTL. Nhập gói yêu cầu các bên khác nhau, mốc có sequence riêng và
   tổng tiền mốc bằng giá trị hợp đồng. Gói được lưu bất biến cùng các mốc. Kết quả xác minh nội dung
   văn bản do signing chịu trách nhiệm, vì gói v1 chỉ chứa mã băm và thông tin chữ ký.
-- BR-B03, B05, B08, B11 và B13 trong thiết kế BTL. Chuyển kiểm quyền, hóa đơn và phê duyệt từ
-  `domain/actions/evidence.ts`, `approvals.ts` và `shared.ts`. Chứng từ nộp theo từng loại
+- BR-B03, B05, B08, B11 và B13 trong thiết kế BTL. Kiểm quyền, hóa đơn và phê duyệt. Chứng từ nộp theo từng loại
   trên mốc. Hóa đơn đối chiếu số đồng nguyên và danh tính bên bán từ gói đã ký nếu có.
-  CodeCash kiểm tệp và chạy engine sau thao tác (§6.1, §9.4). Phần nhận bản ghi thực hiện trước,
+  Kiểm tệp và chạy engine sau thao tác (§6.1, §9.4). Phần nhận bản ghi thực hiện trước,
   chờ TV3 xác minh tệp và TV5 chấm luật. Điều kiện ban đầu lấy từ mốc trong gói đã ký và bảng
   thẩm quyền theo §2.1. Execution không tự sinh kết quả RELEASE hay PENALTY.
-- Theo `NGHIEP_VU.md` §3, §9.2 và §14.3, seed chiếu kết quả HOLD, REJECT, RELEASE, PENALTY của
-  CodeCash sang trạng thái và điều kiện đã chấm. §14.8 bổ sung vai trò từ party để giải
+- Theo nghiệp vụ §3, §9.2 và §14.3, seed chiếu kết quả HOLD, REJECT, RELEASE, PENALTY của
+  engine chấm điểm sang trạng thái và điều kiện đã chấm. §14.8 bổ sung vai trò từ party để giải
   thích điều kiện phê duyệt. Đối với tranh chấp, mã giải quyết tiếp tục trỏ vào mã mở gốc (§3).
 
-## Cải tiến so với CodeCash
+## Cải tiến
 
-Những gì làm khác hoặc tốt hơn bản cũ, và vì sao (dùng cho báo cáo).
+Những điểm làm tốt hơn mặc định, và vì sao (dùng cho báo cáo).
 
 - D1, D3. Demo chỉ nạp khi bật rõ ràng. Giá trị danh sách dùng chuỗi số nguyên theo đồng, quy đổi
-  từ triệu đồng trong seed CodeCash. Mỗi bên lấy cùng danh sách với phạm vi của mình thông qua REST.
+  từ triệu đồng trong dữ liệu seed. Mỗi bên lấy cùng danh sách với phạm vi của mình thông qua REST.
 - Cập nhật điều kiện mốc, ghi chứng từ hoặc phê duyệt, audit và outbox cùng một giao dịch
   để chặn ghi trùng khi nhiều lượt gửi đến cùng lúc.
 - Seed dùng giao dịch của execution, giữ các mã tham chiếu và chạy lại được. Dữ liệu demo tách

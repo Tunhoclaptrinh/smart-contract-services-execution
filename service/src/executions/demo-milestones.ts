@@ -26,7 +26,7 @@ const paymentDue: PendingItem = {
   subject: null,
 };
 
-// Seed milestones evaluated by CodeCash's WORKFLOW profile and projected by pendingItems.
+// Seed milestones evaluated by the WORKFLOW profile and projected by pendingItems.
 export const demoMilestones: Milestone[] = [
   {
     id: "MS0411",
